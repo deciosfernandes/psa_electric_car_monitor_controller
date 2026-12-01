@@ -1,4 +1,4 @@
-"""HTTP API: shared helpers (JSON encoding, pt-PT validation errors) and the car runtime wiring.
+"""HTTP API: shared helpers (JSON encoding, localised validation errors) and the car runtime wiring.
 
 The car runtime lives on ``app.state``: ``cars`` (vin -> CarRuntime, default car first; empty while no PSA
 account is configured), ``default_vin``, the shared ``notifier``, and ``gateway``/``engine``/``poller`` pointing at
@@ -18,41 +18,20 @@ from pydantic import BaseModel, ValidationError
 from .. import store
 from ..automation.engine import Engine
 from ..gateway import CarGateway, PsaGateway
+from ..i18n import CATALOGUE, Locale, current_locale, fmt_num, t
 from ..poller import Poller, psa_token_saver
 from ..settings import TZ
 
 logger = logging.getLogger(__name__)
-
-NO_PSA = "Conta PSA não configurada"
 
 VIN_HEADER = "X-PSACC-VIN"
 
 # one gateway (a single car) or vin -> gateway (every car of the account); None: no PSA account
 GatewayFactory = Callable[[], CarGateway | Mapping[str, CarGateway] | None]
 
-_FIELD_LABELS = {
-    "enabled": "Automação",
-    "offset_min": "Desvio",
-    "battery_limit": "Limite de bateria",
-    "password": "Palavra-passe",
-    "refresh_min": "Intervalo de atualização",
-    "discord_webhook": "Webhook do Discord",
-    "name": "Nome",
-    "lat": "Latitude",
-    "lon": "Longitude",
-    "radius_m": "Raio",
-    "price_eur_kwh": "Preço (EUR/kWh)",
-    "kind": "Tipo",
-    "seasons": "Estações",
-    "months": "Meses",
-    "days": "Dias",
-    "start": "Início",
-    "end": "Fim",
-    "period": "Período",
-    "prices": "Preços",
-    "eur_kwh": "Preço (EUR/kWh)",
-    "valid_from": "Data de início",
-}
+
+def no_psa() -> str:
+    return t("http.no_psa")
 
 
 # ---- JSON ---------------------------------------------------------------------------------------------
@@ -75,44 +54,62 @@ def to_json(obj: Any) -> Any:
     return obj
 
 
-# ---- validation errors in pt-PT -----------------------------------------------------------------------
+# ---- validation errors in the configured language -------------------------------------------------------
 
 
-def _error_text(err: dict) -> str:
+def _label(field: str, loc: Locale) -> str:
+    if not field:
+        return t("field.request", loc)
+    if f"field.{field}" in CATALOGUE:
+        return t(f"field.{field}", loc, currency=loc.currency)
+    return field
+
+
+def _bound(value: Any, loc: Locale) -> str:
+    return fmt_num(value, loc=loc) if isinstance(value, (int, float)) and not isinstance(value, bool) else str(value)
+
+
+def _error_text(err: dict, loc: Locale) -> str:
     ctx = err.get("ctx") or {}
     kind = err.get("type", "")
     if kind == "value_error" and "error" in ctx:
         return str(ctx["error"])
     field = next((str(p) for p in reversed(err.get("loc", ())) if isinstance(p, str) and p != "body"), "")
-    label = _FIELD_LABELS.get(field, field or "Pedido")
+    label = _label(field, loc)
     if kind == "missing":
-        return f"{label}: valor em falta"
+        return t("val.missing", loc, label=label)
     if kind in ("greater_than_equal", "greater_than"):
-        return f"{label}: tem de ser pelo menos {ctx.get('ge', ctx.get('gt'))}"
+        return t("val.min", loc, label=label, value=_bound(ctx.get("ge", ctx.get("gt")), loc))
     if kind in ("less_than_equal", "less_than"):
-        return f"{label}: tem de ser no máximo {ctx.get('le', ctx.get('lt'))}"
+        return t("val.max", loc, label=label, value=_bound(ctx.get("le", ctx.get("lt")), loc))
     if kind.startswith("int_"):
-        return f"{label}: tem de ser um número inteiro"
+        return t("val.int", loc, label=label)
     if kind.startswith("float_"):
-        return f"{label}: tem de ser um número"
+        return t("val.float", loc, label=label)
     if kind.startswith("bool_"):
-        return f"{label}: tem de ser verdadeiro ou falso"
+        return t("val.bool", loc, label=label)
     if kind == "string_too_long":
-        return f"{label}: demasiado longo (máximo {ctx.get('max_length')} caracteres)"
+        return t("val.too_long", loc, label=label, n=ctx.get("max_length"))
     if kind == "string_too_short":
-        return f"{label}: demasiado curto (mínimo {ctx.get('min_length')} caracteres)"
+        return t("val.too_short", loc, label=label, n=ctx.get("min_length"))
     if kind == "json_invalid":
-        return "Pedido inválido: JSON mal formado"
-    return f"{label}: valor inválido"
+        return t("val.json", loc)
+    if kind == "extra_forbidden":
+        return t("val.extra", loc, label=label)
+    return t("val.invalid", loc, label=label)
 
 
-def pt_detail(errors: list[dict]) -> str:
-    """One pt-PT sentence for a list of pydantic errors (``ValidationError.errors()``)."""
-    return "; ".join(dict.fromkeys(_error_text(e) for e in errors)) or "Pedido inválido"
+def validation_detail(errors: list[dict]) -> str:
+    """One sentence, in the configured language, for a list of pydantic errors (``ValidationError.errors()``)."""
+    loc = current_locale()
+    return "; ".join(dict.fromkeys(_error_text(e, loc) for e in errors)) or t("val.request", loc)
+
+
+pt_detail = validation_detail  # former name (the messages used to be pt-PT only)
 
 
 def unprocessable(exc: ValidationError) -> HTTPException:
-    return HTTPException(status_code=422, detail=pt_detail(exc.errors()))
+    return HTTPException(status_code=422, detail=validation_detail(exc.errors()))
 
 
 # ---- car runtime ----------------------------------------------------------------------------------------
@@ -254,19 +251,19 @@ def require_car(request: Request) -> store.CarStore:
     """The selected car's store (503 when no car is configured at all)."""
     vin = selected_vin(request)
     if vin is None:
-        raise HTTPException(status_code=503, detail=NO_PSA)
+        raise HTTPException(status_code=503, detail=no_psa())
     return store.for_car(vin)
 
 
 def require_gateway(request: Request) -> CarGateway:
     rt = selected_runtime(request)
     if rt is None:
-        raise HTTPException(status_code=503, detail=NO_PSA)
+        raise HTTPException(status_code=503, detail=no_psa())
     return rt.gateway
 
 
 def require_engine(request: Request) -> Engine:
     rt = selected_runtime(request)
     if rt is None:
-        raise HTTPException(status_code=503, detail=NO_PSA)
+        raise HTTPException(status_code=503, detail=no_psa())
     return rt.engine

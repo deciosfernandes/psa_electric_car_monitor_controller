@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
 from .. import store
+from ..i18n import t
 from ..places import Place, fix_is_stale
 from . import require_car, selected_runtime, to_json, unprocessable
 
@@ -39,14 +40,14 @@ def create_place(body: Place) -> dict:
 @router.put("/{place_id}")
 def update_place(place_id: int, body: Place) -> dict:
     if not any(p.id == place_id for p in store.list_places()):
-        raise HTTPException(status_code=404, detail="Local não encontrado")
+        raise HTTPException(status_code=404, detail=t("places.not_found"))
     return _save(body.model_copy(update={"id": place_id}))
 
 
 @router.delete("/{place_id}")
 def delete_place(place_id: int) -> dict:
     if not store.delete_place(place_id):
-        raise HTTPException(status_code=404, detail="Local não encontrado")
+        raise HTTPException(status_code=404, detail=t("places.not_found"))
     return {"ok": True}
 
 
@@ -54,11 +55,11 @@ def delete_place(place_id: int) -> dict:
 def place_from_car(body: FromCar, request: Request) -> dict:
     fix = require_car(request).get_position_fix()  # the selected car's position
     if fix is None:
-        raise HTTPException(status_code=409, detail="Posição do carro desconhecida")
+        raise HTTPException(status_code=409, detail=t("places.position_unknown"))
     rt = selected_runtime(request)
     car = rt.poller.latest() if rt is not None else None
     if fix_is_stale(datetime.now(UTC), fix, car.mileage_km if car is not None else None):
-        raise HTTPException(status_code=409, detail="Posição do carro desatualizada")
+        raise HTTPException(status_code=409, detail=t("places.position_stale"))
     try:
         place = Place(name=body.name, kind=body.kind, lat=fix.lat, lon=fix.lon)
     except ValidationError as exc:

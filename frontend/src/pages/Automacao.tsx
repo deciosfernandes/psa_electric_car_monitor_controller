@@ -24,6 +24,8 @@ import { ActivityList } from '../components/ActivityList'
 import { EventsList } from '../components/EventsList'
 import { PriceTable, TariffEditor } from '../components/TariffEditor'
 import { ConfirmButton, Hint, PageHeader, Section } from '../components/ui'
+import { fmtPct } from '../format'
+import { useT, type TFunction } from '../i18n'
 import { azoresNow } from '../lib/tariff'
 
 interface Automation {
@@ -34,16 +36,22 @@ interface Automation {
 }
 
 const TABS = [
-  { value: 'regras', label: 'Regras', icon: <RuleOutlined fontSize="small" /> },
-  { value: 'tarifario', label: 'Tarifário', icon: <ScheduleOutlined fontSize="small" /> },
-  { value: 'precos', label: 'Preços', icon: <EuroOutlined fontSize="small" /> },
-  { value: 'atividade', label: 'Atividade', icon: <HistoryOutlined fontSize="small" /> },
+  { value: 'regras', icon: <RuleOutlined fontSize="small" /> },
+  { value: 'tarifario', icon: <ScheduleOutlined fontSize="small" /> },
+  { value: 'precos', icon: <EuroOutlined fontSize="small" /> },
+  { value: 'atividade', icon: <HistoryOutlined fontSize="small" /> },
 ] as const
 type TabValue = (typeof TABS)[number]['value']
 
-const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Erro inesperado')
-const Dirty = () => <Chip size="small" color="warning" variant="outlined" label="Alterações por guardar" />
-const Saved = () => <Chip size="small" color="success" variant="outlined" label="Guardado" />
+const errorText = (e: unknown, t: TFunction) => (e instanceof Error ? e.message : t('common.unexpectedError'))
+function Dirty() {
+  const t = useT()
+  return <Chip size="small" color="warning" variant="outlined" label={t('auto.unsaved')} />
+}
+function Saved() {
+  const t = useT()
+  return <Chip size="small" color="success" variant="outlined" label={t('common.saved')} />
+}
 
 function ErrorBox({ message }: { message: string | null }) {
   return message ? (
@@ -68,25 +76,27 @@ function Rule({ place, children }: { place: string; children: ReactNode }) {
 }
 
 function RulesExplained({ form }: { form: Automation }) {
-  const limit = form.battery_limit_enabled ? `${form.battery_limit} %` : null
-  const upTo = limit ? ` até ${limit}` : ''
+  const t = useT()
+  const limit = form.battery_limit_enabled ? fmtPct(form.battery_limit) : null
+  const upTo = limit ? t('auto.rules.upTo', { limit }) : ''
   return (
-    <Section title="O que acontece em cada local">
+    <Section title={t('auto.rules.title')}>
       <Box component="ul" sx={{ m: 0, p: 0, listStyle: 'none' }}>
-        <Rule place="Casa">
+        <Rule place={t('auto.rules.home')}>
           {form.enabled
-            ? `No início do vazio (+${Number.isFinite(form.offset_min) ? form.offset_min : 0} min) o carro passa a carregar${upTo}; antes do fim do vazio liga o diferido para não carregar em cheias ou ponta.`
-            : `Automação desligada: o horário do tarifário não é aplicado${limit ? `; só o limite de ${limit} é respeitado` : ''}.`}
+            ? t('auto.rules.homeOn', { offset: Number.isFinite(form.offset_min) ? form.offset_min : 0, upTo })
+            : t('auto.rules.homeOff', { onlyLimit: limit ? t('auto.rules.onlyLimit', { limit }) : '' })}
         </Rule>
-        <Rule place="Trabalho">Carrega ao ligar o cabo (uma vez por ligação){upTo}.</Rule>
-        <Rule place="Outros locais">{limit ? `Não mexe no carregamento, exceto para parar aos ${limit}.` : 'Não mexe no carregamento.'}</Rule>
-        <Rule place="Carregar agora">Em Controlo, carrega já em qualquer local e ignora o horário até desligar o cabo.</Rule>
+        <Rule place={t('auto.rules.work')}>{t('auto.rules.workText', { upTo })}</Rule>
+        <Rule place={t('auto.rules.other')}>{limit ? t('auto.rules.otherLimit', { limit }) : t('auto.rules.otherNoLimit')}</Rule>
+        <Rule place={t('auto.rules.chargeNow')}>{t('auto.rules.chargeNowText')}</Rule>
       </Box>
     </Section>
   )
 }
 
 function SettingsCard({ saved }: { saved: Automation }) {
+  const t = useT()
   const qc = useQueryClient()
   const [draft, setDraft] = useState<Automation | null>(null)
   const [justSaved, setJustSaved] = useState(false)
@@ -112,34 +122,34 @@ function SettingsCard({ saved }: { saved: Automation }) {
 
   return (
     <>
-      <Section title="Carregamento diferido automático" action={dirty ? <Dirty /> : justSaved && <Saved />}>
+      <Section title={t('auto.settings.title')} action={dirty ? <Dirty /> : justSaved && <Saved />}>
         <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, mt: 1 }}>
           <Box>
             <FormControlLabel
               control={<Switch checked={form.enabled} onChange={(e) => edit({ enabled: e.target.checked })} />}
-              label="Automação (horário em Casa)"
+              label={t('auto.settings.switch')}
               sx={{ ml: -1, '& .MuiFormControlLabel-label': { fontWeight: 600 } }}
             />
-            <Hint sx={{ fontSize: 12 }}>{form.enabled ? 'Ativa: segue o tarifário quando o carro está em Casa.' : 'Desligada: o horário do tarifário não é aplicado.'}</Hint>
+            <Hint sx={{ fontSize: 12 }}>{form.enabled ? t('auto.settings.on') : t('auto.settings.off')}</Hint>
           </Box>
           <TextField
-            label="Desvio (minutos)"
+            label={t('auto.settings.offset')}
             type="number"
             value={Number.isNaN(form.offset_min) ? '' : form.offset_min}
             onChange={(e) => edit({ offset_min: e.target.value === '' ? NaN : Number(e.target.value) })}
             error={!offsetOk}
-            helperText={offsetOk ? 'Depois do início do vazio desligar o diferido; antes do fim, ligar (0–60).' : 'O desvio tem de ser um número inteiro entre 0 e 60 minutos.'}
+            helperText={offsetOk ? t('auto.settings.offsetHelp') : t('auto.settings.offsetError')}
             slotProps={{ htmlInput: { min: 0, max: 60, step: 1 }, input: { endAdornment: <InputAdornment position="end">min</InputAdornment> } }}
           />
           <Box>
             <FormControlLabel
               control={<Switch checked={form.battery_limit_enabled} onChange={(e) => edit({ battery_limit_enabled: e.target.checked })} />}
-              label={`Limite da bateria: ${form.battery_limit} %`}
+              label={t('auto.settings.limit', { limit: fmtPct(form.battery_limit) })}
               sx={{ ml: -1, '& .MuiFormControlLabel-label': { fontWeight: 600 } }}
             />
             <Box sx={{ px: 1.5 }}>
               <Slider
-                aria-label="Limite da bateria (%)"
+                aria-label={t('auto.settings.limitAria')}
                 min={50}
                 max={100}
                 step={1}
@@ -151,16 +161,16 @@ function SettingsCard({ saved }: { saved: Automation }) {
               />
             </Box>
             <Hint sx={{ fontSize: 12 }}>
-              {form.battery_limit_enabled ? `Aplica-se sempre em carga, em qualquer local (para aos ${form.battery_limit} %).` : 'Limite desativado.'}
+              {form.battery_limit_enabled ? t('auto.settings.limitOn', { limit: fmtPct(form.battery_limit) }) : t('auto.settings.limitOff')}
             </Hint>
           </Box>
         </Box>
-        <ErrorBox message={save.isError ? errorText(save.error) : null} />
+        <ErrorBox message={save.isError ? errorText(save.error, t) : null} />
         <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
           <Button variant="contained" disabled={!dirty || !offsetOk} loading={save.isPending} onClick={() => save.mutate()}>
-            Guardar
+            {t('common.save')}
           </Button>
-          {dirty && <Button onClick={() => setDraft(null)}>Descartar alterações</Button>}
+          {dirty && <Button onClick={() => setDraft(null)}>{t('auto.discard')}</Button>}
         </Stack>
       </Section>
       <RulesExplained form={form} />
@@ -170,6 +180,7 @@ function SettingsCard({ saved }: { saved: Automation }) {
 
 /** Tariff draft shared by the Tarifário and Preços tabs, saved with one button. */
 function useTariffDraft(saved: Tariff | undefined) {
+  const t = useT()
   const qc = useQueryClient()
   const [draft, setDraft] = useState<Tariff | null>(null)
   const [justSaved, setJustSaved] = useState(false)
@@ -185,86 +196,89 @@ function useTariffDraft(saved: Tariff | undefined) {
   }
   const save = useMutation({ mutationFn: () => apiSend<Tariff>('PUT', '/api/tariff', tariff), onSuccess: done })
   const reset = useMutation({ mutationFn: () => apiSend<Tariff>('POST', '/api/tariff/reset'), onSuccess: done })
-  const edit = (t: Tariff) => {
+  const edit = (next: Tariff) => {
     setJustSaved(false)
     save.reset()
     reset.reset()
-    setDraft(t)
+    setDraft(next)
   }
   const discard = () => {
     save.reset()
     setDraft(null)
   }
-  const error = save.isError ? errorText(save.error) : reset.isError ? errorText(reset.error) : null
+  const error = save.isError ? errorText(save.error, t) : reset.isError ? errorText(reset.error, t) : null
   return { tariff, dirty, justSaved, save, reset, edit, discard, error }
 }
 type TariffDraft = ReturnType<typeof useTariffDraft>
 
 /** Save/discard bar for the tariff draft; sticks to the bottom of the screen while there are unsaved changes. */
-function TariffSaveBar({ t }: { t: TariffDraft }) {
-  if (!t.dirty && !t.error && !t.justSaved) return null
+function TariffSaveBar({ draft }: { draft: TariffDraft }) {
+  const t = useT()
+  if (!draft.dirty && !draft.error && !draft.justSaved) return null
   return (
     <Paper
       variant="outlined"
       role="region"
-      aria-label="Guardar tarifário"
-      sx={{ position: t.dirty ? 'sticky' : 'static', bottom: { xs: 8, md: 16 }, zIndex: 2, p: 1.5, mt: 2, borderRadius: 2, borderColor: t.dirty ? 'warning.main' : 'divider', boxShadow: t.dirty ? 6 : 0 }}
+      aria-label={t('auto.tariff.save')}
+      sx={{ position: draft.dirty ? 'sticky' : 'static', bottom: { xs: 8, md: 16 }, zIndex: 2, p: 1.5, mt: 2, borderRadius: 2, borderColor: draft.dirty ? 'warning.main' : 'divider', boxShadow: draft.dirty ? 6 : 0 }}
     >
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { xs: 'stretch', sm: 'center' }, justifyContent: 'space-between' }}>
-        <Box>{t.dirty ? <Dirty /> : t.justSaved && !t.error && <Saved />}</Box>
-        {t.dirty && (
+        <Box>{draft.dirty ? <Dirty /> : draft.justSaved && !draft.error && <Saved />}</Box>
+        {draft.dirty && (
           <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
-            <Button onClick={t.discard}>Descartar alterações</Button>
-            <Button variant="contained" loading={t.save.isPending} onClick={() => t.save.mutate()}>
-              Guardar tarifário
+            <Button onClick={draft.discard}>{t('auto.discard')}</Button>
+            <Button variant="contained" loading={draft.save.isPending} onClick={() => draft.save.mutate()}>
+              {t('auto.tariff.save')}
             </Button>
           </Stack>
         )}
       </Stack>
-      {t.error && (
+      {draft.error && (
         <Alert severity="error" sx={{ mt: 1.5 }}>
-          {t.error}
+          {draft.error}
         </Alert>
       )}
     </Paper>
   )
 }
 
-function TariffTab({ t, tariff }: { t: TariffDraft; tariff: Tariff }) {
+function TariffTab({ draft, tariff }: { draft: TariffDraft; tariff: Tariff }) {
+  const t = useT()
   return (
-    <Section title={`Tarifário · ${tariff.name}`}>
+    <Section title={t('auto.tariff.title', { name: tariff.name })}>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center', justifyContent: 'space-between', mb: 2.5 }}>
-        <Hint sx={{ flex: '1 1 240px' }}>Horas de vazio, cheias e ponta por estação. Corrija aqui se a EDA as alterar.</Hint>
+        <Hint sx={{ flex: '1 1 240px' }}>{t('auto.tariff.hint')}</Hint>
         <ConfirmButton
           size="small"
           variant="outlined"
-          question={`Repor o tarifário EDA?${t.dirty ? ' As alterações por guardar perdem-se.' : ''}`}
-          loading={t.reset.isPending}
-          onConfirm={() => t.reset.mutate()}
+          question={`${t('auto.tariff.resetQuestion')}${draft.dirty ? t('auto.tariff.resetLoses') : ''}`}
+          loading={draft.reset.isPending}
+          onConfirm={() => draft.reset.mutate()}
         >
-          Repor EDA
+          {t('auto.tariff.reset')}
         </ConfirmButton>
       </Box>
-      <TariffEditor tariff={tariff} onChange={t.edit} />
+      <TariffEditor tariff={tariff} onChange={draft.edit} />
     </Section>
   )
 }
 
-function PricesTab({ t, tariff }: { t: TariffDraft; tariff: Tariff }) {
+function PricesTab({ draft, tariff }: { draft: TariffDraft; tariff: Tariff }) {
+  const t = useT()
   const { year, month, day } = azoresNow()
   const today = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
   return (
-    <Section title="Preços (sem IVA)">
-      <Hint sx={{ mb: 2 }}>Cada preço vale a partir da data indicada; o mais recente já em vigor é usado no custo das cargas em Casa.</Hint>
+    <Section title={t('auto.prices.title')}>
+      <Hint sx={{ mb: 2 }}>{t('auto.prices.hint')}</Hint>
       <TextField
-        label="IVA"
+        label={t('auto.prices.vat')}
         type="number"
         value={Number.isFinite(tariff.vat_pct) ? tariff.vat_pct : ''}
-        onChange={(e) => t.edit({ ...tariff, vat_pct: e.target.value === '' ? NaN : Number(e.target.value) })}
+        onChange={(e) => draft.edit({ ...tariff, vat_pct: e.target.value === '' ? NaN : Number(e.target.value) })}
         sx={{ width: 140, mb: 2.5 }}
-        slotProps={{ htmlInput: { 'aria-label': 'IVA (%)', min: 0, max: 100, step: 'any' }, input: { endAdornment: <InputAdornment position="end">%</InputAdornment> } }}
+        slotProps={{ htmlInput: { 'aria-label': t('auto.prices.vatAria'), min: 0, max: 100, step: 'any' }, input: { endAdornment: <InputAdornment position="end">%</InputAdornment> } }}
       />
-      <PriceTable prices={tariff.prices} today={today} vatPct={tariff.vat_pct} onChange={(prices) => t.edit({ ...tariff, prices })} />
+      <PriceTable prices={tariff.prices} today={today} vatPct={tariff.vat_pct} onChange={(prices) => draft.edit({ ...tariff, prices })} />
     </Section>
   )
 }
@@ -285,17 +299,22 @@ export default function Automacao() {
     queryFn: () => apiGet<Activity[]>('/api/activity?limit=100'),
     refetchInterval: 30_000,
   })
-  const t = useTariffDraft(tariffQ.data)
+  const t = useT()
+  const draft = useTariffDraft(tariffQ.data)
 
   const a = automation.data
   const subtitle = a
-    ? `${a.enabled ? 'Automação ativa' : 'Automação desligada'} · desvio ${a.offset_min} min · ${a.battery_limit_enabled ? `limite ${a.battery_limit} %` : 'sem limite'}`
+    ? t('auto.subtitle', {
+        state: a.enabled ? t('auto.state.on') : t('auto.state.off'),
+        offset: a.offset_min,
+        limit: a.battery_limit_enabled ? t('auto.limitShort', { limit: fmtPct(a.battery_limit) }) : t('auto.noLimit'),
+      })
     : undefined
-  const tariffError = tariffQ.isError && <Alert severity="error">Não foi possível obter o tarifário.</Alert>
+  const tariffError = tariffQ.isError && <Alert severity="error">{t('auto.loadTariffError')}</Alert>
 
   return (
     <Box component="section" sx={{ minWidth: 0 }}>
-      <PageHeader title="Automação" subtitle={subtitle} />
+      <PageHeader title={t('auto.title')} subtitle={subtitle} />
       <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2.5 }}>
         <Tabs
           value={tab}
@@ -308,7 +327,7 @@ export default function Automacao() {
           variant="scrollable"
           scrollButtons="auto"
           allowScrollButtonsMobile
-          aria-label="Secções da automação"
+          aria-label={t('auto.tabs')}
         >
           {TABS.map((x) => (
             <Tab
@@ -319,13 +338,13 @@ export default function Automacao() {
               icon={x.icon}
               iconPosition="start"
               label={
-                t.dirty && (x.value === 'tarifario' || x.value === 'precos') ? (
+                draft.dirty && (x.value === 'tarifario' || x.value === 'precos') ? (
                   <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
-                    <span>{x.label}</span>
-                    <Box component="span" role="img" aria-label="alterações por guardar" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'warning.main' }} />
+                    <span>{t(`auto.tab.${x.value}`)}</span>
+                    <Box component="span" role="img" aria-label={t('auto.unsavedDot')} sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'warning.main' }} />
                   </Box>
                 ) : (
-                  x.label
+                  t(`auto.tab.${x.value}`)
                 )
               }
             />
@@ -336,23 +355,23 @@ export default function Automacao() {
       <Box role="tabpanel" id={`auto-panel-${tab}`} aria-labelledby={`auto-tab-${tab}`}>
         {tab === 'regras' && (
           <Stack spacing={2}>
-            {automation.isError && <Alert severity="error">Não foi possível obter as definições da automação.</Alert>}
+            {automation.isError && <Alert severity="error">{t('auto.loadSettingsError')}</Alert>}
             {a && <SettingsCard saved={a} />}
-            <Section title="Próximos eventos · 7 dias">
+            <Section title={t('auto.nextEvents')}>
               <EventsList events={events.data ?? []} />
             </Section>
           </Stack>
         )}
-        {tab === 'tarifario' && (tariffError || (t.tariff && <TariffTab t={t} tariff={t.tariff} />))}
-        {tab === 'precos' && (tariffError || (t.tariff && <PricesTab t={t} tariff={t.tariff} />))}
+        {tab === 'tarifario' && (tariffError || (draft.tariff && <TariffTab draft={draft} tariff={draft.tariff} />))}
+        {tab === 'precos' && (tariffError || (draft.tariff && <PricesTab draft={draft} tariff={draft.tariff} />))}
         {tab === 'atividade' && (
-          <Section title="Registo de atividade">
+          <Section title={t('auto.activityLog')}>
             <ActivityList items={activity.data ?? []} />
           </Section>
         )}
       </Box>
 
-      <TariffSaveBar t={t} />
+      <TariffSaveBar draft={draft} />
     </Box>
   )
 }

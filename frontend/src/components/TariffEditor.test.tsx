@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Price, Slot, Tariff } from '../api'
-import { cellsToSlots, paintCells, slotsToCells } from '../lib/slots'
+import { cellsToSlots, isoToText, paintCells, slotsToCells, textToIso } from '../lib/slots'
 import { PriceTable, TariffEditor } from './TariffEditor'
 
 afterEach(cleanup)
@@ -104,5 +104,18 @@ describe('PriceTable date fields', () => {
     render(<Harness />)
     fireEvent.change(screen.getAllByLabelText('Em vigor desde (vazio)')[0], { target: { value: '31/02/2026' } })
     expect(screen.getByText('Data inválida (DD/MM/AAAA)')).toBeTruthy()
+  })
+})
+
+describe('date text in the chosen order', () => {
+  it('round-trips each date format and rejects impossible dates', () => {
+    expect(isoToText('2026-05-04', 'dmy')).toBe('04/05/2026')
+    expect(isoToText('2026-05-04', 'ymd')).toBe('2026-05-04')
+    expect(isoToText('2026-05-04', 'mdy')).toBe('05/04/2026')
+    expect(textToIso('04/05/2026', 'dmy')).toBe('2026-05-04')
+    expect(textToIso('2026-05-04', 'ymd')).toBe('2026-05-04')
+    expect(textToIso('05/04/2026', 'mdy')).toBe('2026-05-04')
+    expect(textToIso('02/31/2026', 'mdy')).toBeNull()
+    expect(textToIso('04/05/2026', 'ymd')).toBeNull()
   })
 })

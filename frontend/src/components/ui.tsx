@@ -8,6 +8,7 @@ import ToggleButton from '@mui/material/ToggleButton'
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
 import Typography from '@mui/material/Typography'
 import { useState, type ReactNode } from 'react'
+import { useT } from '../i18n'
 
 /** Page title row: title (+ subtitle) left, actions right; wraps on phones. */
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
@@ -106,6 +107,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
 /** Button that asks inline before acting (for unlock, horn, destructive actions). */
 export function ConfirmButton({ question, onConfirm, children, ...props }: ButtonProps & { question: string; onConfirm: () => void }) {
   const [asking, setAsking] = useState(false)
+  const t = useT()
   if (!asking) {
     return (
       <Button {...props} onClick={() => setAsking(true)}>
@@ -129,10 +131,10 @@ export function ConfirmButton({ question, onConfirm, children, ...props }: Butto
           onConfirm()
         }}
       >
-        Sim
+        {t('common.yes')}
       </Button>
       <Button size="small" color="inherit" onClick={() => setAsking(false)}>
-        Não
+        {t('common.no')}
       </Button>
     </Stack>
   )

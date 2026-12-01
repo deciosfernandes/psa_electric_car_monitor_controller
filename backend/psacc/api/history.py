@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from .. import i18n
 from ..store import CarStore
 from . import TZ, require_car, to_json
 
@@ -79,7 +80,7 @@ def recalculate(body: Recalculate, cars: CarStore = _CAR) -> dict:
     with the capacity, place prices and tariff (incl. IVA) in force now. Price overrides are kept."""
     start = datetime.combine(body.since, time(), TZ).astimezone(UTC)
     if start > datetime.now(UTC):
-        raise HTTPException(status_code=422, detail="A data não pode ser no futuro")
+        raise HTTPException(status_code=422, detail=i18n.t("history.future_date"))
     ended = [c for c in cars.charge_sessions_between(start, datetime.now(UTC) + timedelta(days=1)) if c.ended_at]
     for c in ended:
         cars.save_charge_session(cars.refresh_session_cost(c))
@@ -89,7 +90,7 @@ def recalculate(body: Recalculate, cars: CarStore = _CAR) -> dict:
 @router.get("/charges/{session_id}/samples")
 def charge_samples(session_id: int, cars: CarStore = _CAR) -> list:
     if cars.get_charge_session(session_id) is None:
-        raise HTTPException(status_code=404, detail="Carga não encontrada")
+        raise HTTPException(status_code=404, detail=i18n.t("history.charge_not_found"))
     return to_json(cars.charge_samples(session_id))
 
 
@@ -97,7 +98,7 @@ def charge_samples(session_id: int, cars: CarStore = _CAR) -> list:
 def set_price(session_id: int, body: Price, cars: CarStore = _CAR) -> dict:
     c = cars.set_session_price(session_id, body.eur_kwh)
     if c is None:
-        raise HTTPException(status_code=404, detail="Carga não encontrada")
+        raise HTTPException(status_code=404, detail=i18n.t("history.charge_not_found"))
     return to_json(c)
 
 
@@ -125,7 +126,7 @@ def consumption(start: date | None = None, end: date | None = None, cars: CarSto
     end = end or datetime.now(TZ).date()
     start = start or end - timedelta(days=29)
     if start > end:
-        raise HTTPException(status_code=422, detail="A data inicial tem de ser anterior à final")
+        raise HTTPException(status_code=422, detail=i18n.t("history.bad_range"))
     lo = datetime.combine(start, time(), TZ).astimezone(UTC)
     hi = datetime.combine(end + timedelta(days=1), time(), TZ).astimezone(UTC)
     trips = [t for t in cars.trips(_ALL) if lo <= t.departed_at.replace(tzinfo=t.departed_at.tzinfo or UTC) < hi]

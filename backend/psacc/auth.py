@@ -11,6 +11,7 @@ from typing import Callable
 from fastapi import HTTPException, Request
 
 from . import store
+from .i18n import t
 
 MIN_PASSWORD_LEN = 8
 MAX_PASSWORD_LEN = 1024
@@ -94,4 +95,4 @@ def start_session(request: Request, epoch: int) -> None:
 
 def require_login(request: Request) -> None:
     if not is_logged_in(request):
-        raise HTTPException(status_code=401, detail="Sessão inválida, inicie sessão")
+        raise HTTPException(status_code=401, detail=t("auth.invalid_session"))

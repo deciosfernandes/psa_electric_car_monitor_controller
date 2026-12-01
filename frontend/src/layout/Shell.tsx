@@ -12,6 +12,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Suspense, useState } from 'react'
 import { Navigate, Outlet, Link as RouterLink, useLocation } from 'react-router'
 import { apiGet, type AuthState } from '../api'
+import { fmtPct } from '../format'
+import { useT } from '../i18n'
 import { useStatus } from '../useStatus'
 import { Sidebar } from './Sidebar'
 
@@ -20,12 +22,13 @@ const DRAWER = 256
 function NoCarNotice() {
   const { data } = useStatus()
   const location = useLocation()
+  const t = useT()
   if (!data || data.psa_connected || data.car || location.pathname === '/definicoes') return null
   return (
     <Alert severity="info" sx={{ mb: 2 }}>
-      A conta PSA ainda não está configurada.{' '}
+      {t('shell.noAccount')}{' '}
       <Link component={RouterLink} to="/definicoes" sx={{ fontWeight: 600 }}>
-        Configurar em Definições
+        {t('shell.configureInSettings')}
       </Link>
     </Alert>
   )
@@ -33,10 +36,11 @@ function NoCarNotice() {
 
 function FakeBanner() {
   const { data } = useQuery({ queryKey: ['health'], queryFn: () => apiGet<{ fake: boolean }>('/api/health') })
+  const t = useT()
   if (!data?.fake) return null
   return (
     <Alert severity="warning" sx={{ mb: 2, fontWeight: 600 }}>
-      Modo de demonstração — os comandos não chegam ao carro
+      {t('shell.demoMode')}
     </Alert>
   )
 }
@@ -44,13 +48,14 @@ function FakeBanner() {
 /** Phones: the car card lives in the drawer, so the top bar shows name and battery at a glance. */
 function TopBarCar() {
   const { data } = useStatus()
+  useT() // re-render on locale change (fmtPct)
   const soc = data?.car?.soc
   return (
     <Typography variant="body2" noWrap sx={{ minWidth: 0, color: 'text.secondary' }}>
       {data?.car_name ?? ''}
       {soc != null && (
         <Box component="b" sx={{ color: 'text.primary', ml: 1 }}>
-          {Math.round(soc)} %
+          {fmtPct(Math.round(soc))}
         </Box>
       )}
     </Typography>
@@ -60,6 +65,7 @@ function TopBarCar() {
 export function Shell() {
   const auth = useQuery({ queryKey: ['auth'], queryFn: () => apiGet<AuthState>('/api/auth/state') })
   const [open, setOpen] = useState(false)
+  const t = useT()
   if (auth.isPending) return null
   if (auth.isError || !auth.data.logged_in) return <Navigate to="/login" replace />
   const paper = { width: DRAWER, boxSizing: 'border-box', bgcolor: 'background.default', borderRight: 1, borderColor: 'divider' } as const
@@ -68,7 +74,7 @@ export function Shell() {
       {/* Phones/tablets: top bar with a menu button that opens the navigation as a drawer. */}
       <AppBar position="fixed" color="inherit" elevation={0} sx={{ display: { md: 'none' }, bgcolor: 'background.default', borderBottom: 1, borderColor: 'divider' }}>
         <Toolbar sx={{ gap: 1 }}>
-          <IconButton edge="start" aria-label="Abrir menu" onClick={() => setOpen(true)}>
+          <IconButton edge="start" aria-label={t('shell.openMenu')} onClick={() => setOpen(true)}>
             <MenuIcon />
           </IconButton>
           <TopBarCar />
@@ -86,7 +92,7 @@ export function Shell() {
         <Toolbar sx={{ display: { md: 'none' } }} />
         <FakeBanner />
         <NoCarNotice />
-        <Suspense fallback={<CircularProgress size={24} sx={{ m: 4 }} aria-label="A carregar" />}>
+        <Suspense fallback={<CircularProgress size={24} sx={{ m: 4 }} aria-label={t('common.loading')} />}>
           <Outlet />
         </Suspense>
       </Box>

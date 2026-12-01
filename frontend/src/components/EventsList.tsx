@@ -1,16 +1,15 @@
 import Box from '@mui/material/Box'
 import type { ScheduleEvent } from '../api'
-import { fmtDate, fmtHour } from '../format'
+import { fmtDate, fmtHour, fmtShortDate, fmtWeekday } from '../format'
+import { useT } from '../i18n'
 import { Hint } from './ui'
 
-const weekdayFmt = new Intl.DateTimeFormat('pt-PT', { timeZone: 'Atlantic/Azores', weekday: 'short' })
-const TEXT = { charge: 'Desligar diferido (carregar)', defer: 'Ligar diferido' } as const
-
-const dayLabel = (at: string) => `${weekdayFmt.format(new Date(at)).slice(0, 3)} ${fmtDate(at).slice(0, 5)}`
+const dayLabel = (at: string) => `${fmtWeekday(at).replace('.', '').slice(0, 3)} ${fmtShortDate(at)}`
 
 /** Planned automation events grouped by Azores calendar day, e.g. "qui 12/11 · 00h10 Desligar diferido (carregar)". */
 export function EventsList({ events }: { events: ScheduleEvent[] }) {
-  if (!events.length) return <Hint sx={{ mt: 1.5 }}>Sem eventos previstos.</Hint>
+  const t = useT()
+  if (!events.length) return <Hint sx={{ mt: 1.5 }}>{t('events.empty')}</Hint>
   const days: { key: string; label: string; items: ScheduleEvent[] }[] = []
   for (const e of events) {
     const key = fmtDate(e.at)
@@ -33,7 +32,7 @@ export function EventsList({ events }: { events: ScheduleEvent[] }) {
           <Box component="ul" sx={{ m: 0, p: 0, listStyle: 'none', minWidth: 0 }}>
             {d.items.map((e) => (
               <li key={`${e.at}-${e.action}`}>
-                <b>{fmtHour(e.at)}</b> {TEXT[e.action]}
+                <b>{fmtHour(e.at)}</b> {t(`events.${e.action}`)}
               </li>
             ))}
           </Box>

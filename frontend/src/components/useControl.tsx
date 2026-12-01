@@ -3,6 +3,7 @@ import Snackbar from '@mui/material/Snackbar'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { apiSend } from '../api'
+import { useT } from '../i18n'
 
 interface ControlResult {
   ok: boolean
@@ -20,6 +21,7 @@ export function useControl(): {
   last: { key: string; ok: boolean; message: string } | null
   toast: ReactNode
 } {
+  const t = useT()
   const qc = useQueryClient()
   const [pending, setPending] = useState<string | null>(null)
   const [toast, setToast] = useState<ToastState | null>(null)
@@ -32,7 +34,7 @@ export function useControl(): {
       setToast({ message: res.message, ok: res.ok })
       setLast({ key, ok: res.ok, message: res.message })
     } catch (e) {
-      const message = e instanceof Error ? e.message : 'Erro inesperado'
+      const message = e instanceof Error ? e.message : t('common.unexpectedError')
       setToast({ message, ok: false })
       setLast({ key, ok: false, message })
     } finally {

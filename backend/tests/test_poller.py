@@ -5,10 +5,13 @@ from datetime import datetime, timedelta
 import pytest
 
 from psacc import settings, store
-from psacc.poller import ALERT_AUTH, ALERT_MQTT, Poller, psa_token_saver
+from psacc.poller import Poller, psa_token_saver
 from psacc.psa.RemoteClient import RemoteException
 from psacc.settings import TZ
 from tests.fakes import FakeGateway
+
+ALERT_AUTH = "🔑 PSACC: sessão PSA expirada, refaça o login em Definições"
+ALERT_MQTT = "📡 PSACC: ligação MQTT à PSA em baixo há mais de 15 min; os comandos ao carro podem falhar."
 
 
 @pytest.fixture(autouse=True)
@@ -113,7 +116,6 @@ def test_auth_error_alerts_once():
         clock.advance(minutes=5)
     assert notifier.alerts == [ALERT_AUTH]
     assert notifier.kinds == ["psa_auth"]
-    assert ALERT_AUTH == "🔑 PSACC: sessão PSA expirada, refaça o login em Definições"
     assert engine.statuses == [] and poller.latest() is None
     gateway.raise_next = None
     poller.run_once()  # recovered: the episode ends

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { applyLocale, DEFAULT_LOCALE } from '../i18n/core'
 import Viagens from './Viagens'
 
 vi.mock('../components/MiniMap', () => ({
@@ -9,6 +10,7 @@ vi.mock('../components/MiniMap', () => ({
 
 afterEach(() => {
   cleanup()
+  applyLocale(DEFAULT_LOCALE)
   vi.unstubAllGlobals()
 })
 
@@ -50,6 +52,15 @@ function phone() {
 }
 
 describe('Viagens', () => {
+  it('shows miles and kWh/100 mi with imperial units (data stays in km)', async () => {
+    applyLocale({ ...DEFAULT_LOCALE, units: 'imperial' })
+    setup([trip])
+    expect(await screen.findByText('≈ 8,8 mi')).toBeTruthy() // 14.2 km
+    expect(screen.getByText('26 mi')).toBeTruthy() // month distance, 42.6 km
+    expect(screen.getByText('22,7')).toBeTruthy() // 14.1 kWh/100 km
+    expect(screen.getAllByText('kWh/100 mi').length).toBeGreaterThanOrEqual(1)
+  })
+
   it('shows a dash for unknown energy', async () => {
     setup([{ ...trip, soc_start: null, soc_end: null, kwh: null, kwh_100km: null }])
     expect(await screen.findByText('≈ 14,2 km')).toBeTruthy()

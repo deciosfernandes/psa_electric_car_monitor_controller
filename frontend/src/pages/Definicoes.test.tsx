@@ -73,6 +73,24 @@ describe('Definicoes capacity', () => {
   })
 })
 
+describe('Definicoes language & region', () => {
+  it('saves the locale with PUT /api/settings', async () => {
+    const f = setup('/definicoes?tab=idioma')
+    expect(screen.getByRole('tab', { name: /Idioma e região/ }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(await screen.findByRole('radio', { name: 'English' }))
+    fireEvent.click(screen.getByRole('radio', { name: /^AAAA-MM-DD — \d{4}-\d{2}-\d{2}$/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Imperial/ }))
+    fireEvent.click(screen.getByRole('radio', { name: '£ GBP' }))
+    expect(screen.getByText(/os valores não são convertidos/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(f.mock.calls.some(([, i]) => i?.method === 'PUT')).toBe(true))
+    const put = f.mock.calls.find(([, i]) => i?.method === 'PUT')!
+    expect(put[0]).toBe('/api/settings')
+    expect(JSON.parse(put[1]?.body as string)).toEqual({ locale: { language: 'en', date_format: 'ymd', units: 'imperial', currency: 'GBP' } })
+    expect(await screen.findByText('Guardado')).toBeTruthy()
+  })
+})
+
 describe('Definicoes notifications', () => {
   it('lists every type by group and drops the old info switch', async () => {
     setup('/definicoes?tab=notificacoes')

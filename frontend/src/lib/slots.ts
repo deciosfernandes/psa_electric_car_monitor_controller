@@ -1,5 +1,6 @@
 // Pure helpers for the tariff period editor: a day is 96 cells of 15 minutes.
 import type { PeriodType, Slot } from '../api'
+import type { DateFormat } from '../i18n/types'
 
 export const STEP = 15
 export const CELLS = 1440 / STEP
@@ -29,13 +30,23 @@ export function paintCells(cells: PeriodType[], a: number, b: number, period: Pe
   return next
 }
 
-export const isoToPt = (iso: string) => iso.split('-').reverse().join('/')
+/** ISO date -> text in the chosen date order (DD/MM/AAAA, AAAA-MM-DD or MM/DD/AAAA). */
+export function isoToText(iso: string, order: DateFormat = 'dmy'): string {
+  const [y, m, d] = iso.split('-')
+  return order === 'ymd' ? iso : order === 'mdy' ? `${m}/${d}/${y}` : `${d}/${m}/${y}`
+}
 
-/** DD/MM/AAAA -> ISO date, or null unless it is a real calendar date. */
-export function ptToIso(text: string): string | null {
-  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text.trim())
-  if (!m) return null
-  const [, d, mo, y] = m
+const PATTERNS: Record<DateFormat, RegExp> = {
+  dmy: /^(?<d>\d{2})\/(?<m>\d{2})\/(?<y>\d{4})$/,
+  ymd: /^(?<y>\d{4})-(?<m>\d{2})-(?<d>\d{2})$/,
+  mdy: /^(?<m>\d{2})\/(?<d>\d{2})\/(?<y>\d{4})$/,
+}
+
+/** Text in the chosen date order -> ISO date, or null unless it is a real calendar date. */
+export function textToIso(text: string, order: DateFormat = 'dmy'): string | null {
+  const g = PATTERNS[order].exec(text.trim())?.groups
+  if (!g) return null
+  const { d, m: mo, y } = g
   const date = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)))
   const real = date.getUTCFullYear() === Number(y) && date.getUTCMonth() === Number(mo) - 1 && date.getUTCDate() === Number(d)
   return real ? `${y}-${mo}-${d}` : null

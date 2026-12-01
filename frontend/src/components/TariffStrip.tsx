@@ -2,16 +2,17 @@ import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
 import { useEffect, useState } from 'react'
 import type { PeriodType, Tariff } from '../api'
+import { fmtMinutes, fmtWeekday } from '../format'
+import { useT } from '../i18n'
 import { azoresNow, daySegments, seasonAt } from '../lib/tariff'
 import { Section } from './ui'
 
 const COLOR: Record<PeriodType, string> = { vazio: 'var(--vazio)', cheias: 'var(--cheias)', ponta: 'var(--ponta)' }
-const WEEKDAY = new Intl.DateTimeFormat('pt-PT', { timeZone: 'Atlantic/Azores', weekday: 'long' })
-
-const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}h${m % 60 ? String(m % 60).padStart(2, '0') : ''}`
+const clock = fmtMinutes
 const pct = (m: number) => `${(m / 1440) * 100}%`
 
 export function TariffStrip({ tariff }: { tariff: Tariff }) {
+  const t = useT()
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 30_000)
@@ -22,13 +23,13 @@ export function TariffStrip({ tariff }: { tariff: Tariff }) {
   const season = seasonAt(tariff, now)
   const { minute } = azoresNow(now)
   const ticks = [...new Set([0, ...segments.map((s) => s.end)])]
-  const summary = segments.map((s) => `${s.period} ${clock(s.start)}–${clock(s.end)}`).join(', ')
+  const summary = segments.map((s) => `${t(`period.${s.period}`)} ${clock(s.start)}–${clock(s.end)}`).join(', ')
 
   return (
     <Section
       title={
         <>
-          Hoje · {WEEKDAY.format(now).split('-')[0]}
+          {t('tariff.today', { weekday: fmtWeekday(now, 'long').split('-')[0] })}
           {season && ` · ${season.name.toLowerCase()}`}
         </>
       }
@@ -37,19 +38,19 @@ export function TariffStrip({ tariff }: { tariff: Tariff }) {
           {(['vazio', 'cheias', 'ponta'] as const).map((p) => (
             <Stack key={p} direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
               <Box aria-hidden="true" sx={{ width: 9, height: 9, borderRadius: 0.5, bgcolor: COLOR[p] }} />
-              <span>{p}</span>
+              <span>{t(`period.${p}`)}</span>
             </Stack>
           ))}
         </Stack>
       }
     >
       <Box sx={{ position: 'relative', mt: 0.5, height: 22, borderRadius: 1.5, overflow: 'hidden', bgcolor: 'action.hover' }}>
-        <Box sx={{ display: 'flex', height: '100%' }} role="img" aria-label={`Períodos de hoje: ${summary}`}>
+        <Box sx={{ display: 'flex', height: '100%' }} role="img" aria-label={t('tariff.todayPeriods', { summary })}>
           {segments.map((s) => (
             <Box
               component="span"
               key={s.start}
-              title={`${s.period} · ${clock(s.start)}–${clock(s.end)}`}
+              title={`${t(`period.${s.period}`)} · ${clock(s.start)}–${clock(s.end)}`}
               sx={{ width: pct(s.end - s.start), bgcolor: COLOR[s.period] }}
             />
           ))}
@@ -57,7 +58,7 @@ export function TariffStrip({ tariff }: { tariff: Tariff }) {
         <Box
           component="span"
           data-testid="now-marker"
-          title={`Agora · ${clock(minute)}`}
+          title={t('tariff.now', { time: clock(minute) })}
           sx={{
             position: 'absolute',
             top: 0,

@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from .gateway import CarSnapshot
+from .i18n import t
 
 STALE_FIX = timedelta(minutes=60)  # an older fix only counts while the odometer says the car has not moved
 MOVED_KM = 0.1
@@ -30,7 +31,7 @@ class Place(BaseModel):
     @model_validator(mode="after")
     def _price_only_for_other(self) -> "Place":
         if self.price_eur_kwh is not None and self.kind != "other":
-            raise ValueError("Preço: só se aplica a locais do tipo outro")
+            raise ValueError(t("places.price_only_other"))
         return self
 
 

@@ -26,13 +26,12 @@ from oauth2_client.credentials_manager import OAuthError
 from . import store
 from .automation.engine import Engine, Notifier, utcnow
 from .gateway import CarGateway, CarSnapshot
+from .i18n import t
 from .psa.RemoteClient import RemoteException
 from .tariff.schedule import planned_events
 
 logger = logging.getLogger(__name__)
 
-ALERT_AUTH = "🔑 PSACC: sessão PSA expirada, refaça o login em Definições"
-ALERT_MQTT = "📡 PSACC: ligação MQTT à PSA em baixo há mais de 15 min; os comandos ao carro podem falhar."
 MQTT_DOWN_ALERT_AFTER = timedelta(minutes=15)
 EVENT_DELAY = timedelta(seconds=5)  # wake just after a planned event so decide() already sees the new mode
 SETTLE_S = 20  # wait after a wakeup before re-fetching the REST state
@@ -223,7 +222,7 @@ class Poller:
             return
         if not self._auth_alerted:
             self._auth_alerted = True
-            self.notifier.send("psa_auth", ALERT_AUTH)
+            self.notifier.send("psa_auth", t("alert.psa_auth"))
 
     def _check_mqtt(self, now: datetime) -> None:
         if self.gateway.mqtt_connected():
@@ -233,7 +232,7 @@ class Poller:
             self._mqtt_down_since = now
         if not self._mqtt_alerted and now - self._mqtt_down_since >= MQTT_DOWN_ALERT_AFTER:
             self._mqtt_alerted = True
-            self.notifier.send("mqtt", ALERT_MQTT)
+            self.notifier.send("mqtt", t("alert.mqtt"))
 
     # ---- background thread ----------------------------------------------------------------------------
 

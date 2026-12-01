@@ -1,4 +1,6 @@
 // Types mirror backend/psacc/api/*.py (datetimes are ISO-8601 strings with offset).
+import { translate } from './i18n/core'
+import type { Language } from './i18n/types'
 import { selectedVin } from './lib/car'
 
 export type PeriodType = 'vazio' | 'cheias' | 'ponta'
@@ -123,6 +125,7 @@ export interface CarSummary {
 export interface AuthState {
   configured: boolean
   logged_in: boolean
+  language?: Language // stored UI language, so the login screen speaks it
 }
 
 export class ApiError extends Error {
@@ -149,7 +152,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     window.location.assign('/login')
   }
   if (!res.ok) {
-    let detail = `Erro ${res.status}`
+    let detail = translate('common.httpError', { status: String(res.status) })
     try {
       const data = await res.json()
       if (typeof data?.detail === 'string') detail = data.detail

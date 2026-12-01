@@ -1,14 +1,16 @@
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import type { Activity } from '../api'
-import { fmtDate, fmtHour } from '../format'
+import { fmtDate, fmtHour, fmtShortDate } from '../format'
+import { useT } from '../i18n'
 import { Hint } from './ui'
 
 const when = (at: string) =>
-  fmtDate(at) === fmtDate(new Date()) ? fmtHour(at) : `${fmtDate(at).slice(0, 5)} ${fmtHour(at)}`
+  fmtDate(at) === fmtDate(new Date()) ? fmtHour(at) : `${fmtShortDate(at)} ${fmtHour(at)}`
 
 export function ActivityList({ items }: { items: Activity[] }) {
-  if (!items.length) return <Hint sx={{ mt: 1 }}>Sem atividade registada.</Hint>
+  const t = useT()
+  if (!items.length) return <Hint sx={{ mt: 1 }}>{t('activity.empty')}</Hint>
   return (
     <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0 }}>
       {items.map((a) => (

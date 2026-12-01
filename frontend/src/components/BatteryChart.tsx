@@ -2,15 +2,17 @@ import Box from '@mui/material/Box'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import type { BatterySample } from '../api'
 import { fmtHour, fmtPct } from '../format'
+import { useT } from '../i18n'
 import { Hint } from './ui'
 
 const TICK = { fill: 'var(--muted)', fontSize: 11 }
 
 export function BatteryChart({ samples }: { samples: BatterySample[] }) {
-  if (samples.length < 2) return <Hint sx={{ mt: 1.5 }}>Ainda sem dados de bateria.</Hint>
+  const t = useT()
+  if (samples.length < 2) return <Hint sx={{ mt: 1.5 }}>{t('chart.noBatteryData')}</Hint>
   const data = samples.map((s) => ({ t: new Date(s.at).getTime(), soc: s.soc }))
   return (
-    <Box sx={{ mt: 1, height: { xs: 170, md: 210 } }} role="img" aria-label="Gráfico da bateria nas últimas 24 horas">
+    <Box sx={{ mt: 1, height: { xs: 170, md: 210 } }} role="img" aria-label={t('chart.battery24h')}>
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: -18 }}>
           <defs>
@@ -25,15 +27,15 @@ export function BatteryChart({ samples }: { samples: BatterySample[] }) {
             type="number"
             scale="time"
             domain={['dataMin', 'dataMax']}
-            tickFormatter={(t: number) => fmtHour(new Date(t))}
+            tickFormatter={(ms: number) => fmtHour(new Date(ms))}
             tick={TICK}
             stroke="var(--border)"
             minTickGap={40}
           />
           <YAxis domain={[0, 100]} ticks={[0, 50, 100]} tickFormatter={(v: number) => `${v}%`} tick={TICK} stroke="var(--border)" />
           <Tooltip
-            labelFormatter={(t) => fmtHour(new Date(Number(t)))}
-            formatter={(v) => [fmtPct(Number(v)), 'Bateria']}
+            labelFormatter={(ms) => fmtHour(new Date(Number(ms)))}
+            formatter={(v) => [fmtPct(Number(v)), t('chart.battery')]}
             contentStyle={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)' }}
           />
           <Area type="monotone" dataKey="soc" stroke="var(--primary)" strokeWidth={2.5} fill="url(#soc-fill)" isAnimationActive={false} />

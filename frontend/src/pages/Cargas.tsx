@@ -29,11 +29,13 @@ import { MonthNav } from '../components/MonthNav'
 import { Pager } from '../components/Pager'
 import { PlaceBadge } from '../components/PlaceBadge'
 import { CardGrid, Hint, PageHeader, StatCard } from '../components/ui'
-import { fmtDate, fmtEur, fmtHour, fmtNum, fmtPct } from '../format'
+import { currencySymbol, fmtDate, fmtHour, fmtMoney, fmtNum, fmtPct } from '../format'
+import { useT, type TFunction } from '../i18n'
 import { PAGE_SIZE, pageQuery } from '../lib/paging'
 import { azoresMonth, monthLabel } from '../lib/period'
 
 function PriceEditor({ id, onDone }: { id: number; onDone: () => void }) {
+  const t = useT()
   const qc = useQueryClient()
   const [value, setValue] = useState('')
   const save = useMutation({
@@ -58,22 +60,22 @@ function PriceEditor({ id, onDone }: { id: number; onDone: () => void }) {
     >
       <TextField
         size="small"
-        placeholder="€/kWh"
+        placeholder={`${currencySymbol()}/kWh`}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         autoFocus
-        slotProps={{ htmlInput: { 'aria-label': 'Preço (€/kWh)', inputMode: 'decimal' } }}
+        slotProps={{ htmlInput: { 'aria-label': t('charges.priceAria', { symbol: currencySymbol() }), inputMode: 'decimal' } }}
         sx={{ width: 96 }}
       />
       <Button size="small" variant="contained" type="submit" loading={save.isPending}>
-        Guardar
+        {t('common.save')}
       </Button>
       <Button size="small" type="button" onClick={onDone}>
-        Cancelar
+        {t('common.cancel')}
       </Button>
       {save.isError && (
         <Typography role="alert" variant="caption" sx={{ color: 'error.main' }}>
-          Erro ao guardar
+          {t('charges.saveError')}
         </Typography>
       )}
     </Box>
@@ -82,6 +84,7 @@ function PriceEditor({ id, onDone }: { id: number; onDone: () => void }) {
 
 /** Cost of one charge, with "definir/alterar preço" for sessions whose price is unknown or set per place. */
 function Cost({ c, editing, onEdit, onDone }: { c: ChargeSession; editing: boolean; onEdit: () => void; onDone: () => void }) {
+  const t = useT()
   if (editing) return <PriceEditor id={c.id} onDone={onDone} />
   const edit = (text: string, sx?: object) => (
     <Link
@@ -97,20 +100,21 @@ function Cost({ c, editing, onEdit, onDone }: { c: ChargeSession; editing: boole
       {text}
     </Link>
   )
-  if (c.cost_eur === null) return edit('definir preço')
+  if (c.cost_eur === null) return edit(t('charges.setPrice'))
   return (
     <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
       <span>
         {c.partial ? '≈ ' : ''}
-        {fmtEur(c.cost_eur)}
+        {fmtMoney(c.cost_eur)}
       </span>
-      {c.place_kind === 'other' && edit('alterar preço', { ml: 1, fontSize: 12, color: 'text.secondary' })}
+      {c.place_kind === 'other' && edit(t('charges.changePrice'), { ml: 1, fontSize: 12, color: 'text.secondary' })}
     </Box>
   )
 }
 
 /** Rewrites kWh and cost of ended charges since a date with the current tariff, IVA, capacity and place prices. */
 function Recalculate({ today }: { today: Date }) {
+  const t = useT()
   const qc = useQueryClient()
   const [since, setSince] = useState(() => `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`)
   const run = useMutation({
@@ -125,7 +129,7 @@ function Recalculate({ today }: { today: Date }) {
     <Accordion disableGutters sx={{ mt: 1.75 }}>
       <AccordionSummary expandIcon={<ExpandMoreIcon />}>
         <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-          Recalcular custos…
+          {t('charges.recalcTitle')}
         </Typography>
       </AccordionSummary>
       <AccordionDetails>
@@ -140,31 +144,31 @@ function Recalculate({ today }: { today: Date }) {
           <TextField
             size="small"
             type="date"
-            label="Cargas desde"
+            label={t('charges.recalcSince')}
             value={since}
             onChange={(e) => setSince(e.target.value)}
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { 'aria-label': 'Recalcular desde' } }}
+            slotProps={{ inputLabel: { shrink: true }, htmlInput: { 'aria-label': t('charges.recalcSinceAria') } }}
           />
           <Button variant="outlined" type="submit" loading={run.isPending} disabled={!since}>
-            Recalcular
+            {t('charges.recalc')}
           </Button>
-          {run.isSuccess && <Typography variant="body2">{run.data.updated} cargas recalculadas.</Typography>}
+          {run.isSuccess && <Typography variant="body2">{t('charges.recalcDone', { count: run.data.updated })}</Typography>}
           {run.isError && (
             <Typography role="alert" variant="body2" sx={{ color: 'error.main' }}>
-              {run.error instanceof Error ? run.error.message : 'Erro ao recalcular'}
+              {run.error instanceof Error ? run.error.message : t('charges.recalcError')}
             </Typography>
           )}
         </Box>
         <Hint sx={{ mt: 1.5 }}>
-          Substitui kWh e custo das cargas terminadas desde essa data, com o tarifário, IVA, capacidade e preços dos locais atuais. Preços definidos à mão mantêm-se.
+          {t('charges.recalcHint')}
         </Hint>
       </AccordionDetails>
     </Accordion>
   )
 }
 
-const hours = (c: ChargeSession) => `${fmtHour(c.started_at)} → ${c.ended_at ? fmtHour(c.ended_at) : 'em curso'}`
-const battery = (c: ChargeSession) => `${Math.round(c.soc_start)} % → ${c.soc_end != null ? `${Math.round(c.soc_end)} %` : '—'}`
+const hours = (c: ChargeSession, t: TFunction) => `${fmtHour(c.started_at)} → ${c.ended_at ? fmtHour(c.ended_at) : t('charges.ongoing')}`
+const battery = (c: ChargeSession) => `${fmtPct(Math.round(c.soc_start))} → ${c.soc_end != null ? fmtPct(Math.round(c.soc_end)) : '—'}`
 const energy = (c: ChargeSession) => (c.kwh != null ? `${c.partial ? '≈ ' : ''}${fmtNum(c.kwh)}` : '—')
 
 /** Props that make a row or card a keyboard-operable disclosure. */
@@ -181,6 +185,7 @@ const toggleProps = (open: boolean, onToggle: () => void) => ({
 })
 
 export default function Cargas() {
+  const t = useT()
   const theme = useTheme()
   const phone = useMediaQuery(theme.breakpoints.down('sm'))
   const [today] = useState(() => new Date())
@@ -211,20 +216,20 @@ export default function Cargas() {
     enabled: selected !== null,
   })
 
-  if (list.isError || summary.isError) return <Alert severity="error">Não foi possível obter as cargas.</Alert>
+  if (list.isError || summary.isError) return <Alert severity="error">{t('charges.loadError')}</Alert>
   const rows = (list.data ?? []).slice(0, PAGE_SIZE)
   const hasNext = (list.data?.length ?? 0) > PAGE_SIZE
   const s = summary.data
   // The summary counts unknown-cost sessions as 0 EUR: the totals are exact only when every session of the month is complete and priced.
   const inexact = s != null && (s.unpriced > 0 || s.partial > 0)
   const approx = inexact ? '≈ ' : ''
-  const empty = list.isPending ? 'A carregar…' : `Sem cargas em ${monthLabel(month)}.`
+  const empty = list.isPending ? t('charges.loading') : t('charges.empty', { month: monthLabel(month) })
   const cost = (c: ChargeSession) => (
     <Cost c={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
   )
   const curve = samples.isPending ? (
     <Typography variant="caption" component="div" sx={{ py: 3, textAlign: 'center', color: 'text.secondary' }}>
-      A carregar curva…
+      {t('charges.loadingCurve')}
     </Typography>
   ) : (
     <ChargeCurve samples={samples.data ?? []} />
@@ -232,21 +237,21 @@ export default function Cargas() {
 
   return (
     <Box component="section">
-      <PageHeader title="Cargas" actions={<MonthNav month={month} current={current} onChange={changeMonth} />} />
+      <PageHeader title={t('charges.title')} actions={<MonthNav month={month} current={current} onChange={changeMonth} />} />
       {s && (
         <CardGrid cols={4}>
-          <StatCard label="Carregado" value={`${approx}${fmtNum(s.kwh)}`} unit="kWh" />
-          <StatCard label="Custo" value={`${approx}${fmtEur(s.cost_eur)}`} note={inexact ? 'Há cargas sem preço ou incompletas' : undefined} />
-          <StatCard label="Trabalho / Casa" value={`${fmtPct(s.work_pct)} / ${fmtPct(s.home_pct)}`}>
+          <StatCard label={t('charges.charged')} value={`${approx}${fmtNum(s.kwh)}`} unit="kWh" />
+          <StatCard label={t('charges.cost')} value={`${approx}${fmtMoney(s.cost_eur)}`} note={inexact ? t('charges.inexact') : undefined} />
+          <StatCard label={t('charges.workHome')} value={`${fmtPct(s.work_pct)} / ${fmtPct(s.home_pct)}`}>
             <LinearProgress
               variant="determinate"
               value={Math.min(100, Math.max(0, s.work_pct))}
               color="success"
-              aria-label="Parte carregada no trabalho"
+              aria-label={t('charges.workShare')}
               sx={{ mt: 1.5, height: 8, borderRadius: 4 }}
             />
           </StatCard>
-          <StatCard label="€/kWh médio em casa" value={s.avg_home_eur_kwh != null ? fmtEur(s.avg_home_eur_kwh) : '—'} />
+          <StatCard label={t('charges.avgHome', { symbol: currencySymbol() })} value={s.avg_home_eur_kwh != null ? fmtMoney(s.avg_home_eur_kwh) : '—'} />
         </CardGrid>
       )}
 
@@ -266,7 +271,7 @@ export default function Cargas() {
                     <PlaceBadge kind={c.place_kind} name={c.place_name} />
                   </Stack>
                   <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>
-                    {hours(c)} · {battery(c)}
+                    {hours(c, t)} · {battery(c)}
                   </Typography>
                   <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap' }}>
                     <Typography variant="h6" component="div">
@@ -297,20 +302,20 @@ export default function Cargas() {
             </Card>
           )}
           <Pager page={page} hasNext={hasNext} onPage={setPage} />
-          {rows.length > 0 && selected === null && <Hint sx={{ mt: 1.5 }}>Toque numa carga para ver a curva de carregamento.</Hint>}
+          {rows.length > 0 && selected === null && <Hint sx={{ mt: 1.5 }}>{t('charges.tapHint')}</Hint>}
         </Stack>
       ) : (
         <Card>
           <TableContainer>
-            <Table size="small" aria-label="Cargas">
+            <Table size="small" aria-label={t('charges.title')}>
               <TableHead>
                 <TableRow>
-                  <TableCell>Data</TableCell>
-                  <TableCell>Local</TableCell>
-                  <TableCell>Início → Fim</TableCell>
-                  <TableCell>Bateria</TableCell>
+                  <TableCell>{t('charges.colDate')}</TableCell>
+                  <TableCell>{t('charges.colPlace')}</TableCell>
+                  <TableCell>{t('charges.colStartEnd')}</TableCell>
+                  <TableCell>{t('charges.colBattery')}</TableCell>
                   <TableCell align="right">kWh</TableCell>
-                  <TableCell>Custo</TableCell>
+                  <TableCell>{t('charges.cost')}</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -323,7 +328,7 @@ export default function Cargas() {
                         <TableCell>
                           <PlaceBadge kind={c.place_kind} name={c.place_name} />
                         </TableCell>
-                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{hours(c)}</TableCell>
+                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{hours(c, t)}</TableCell>
                         <TableCell sx={{ whiteSpace: 'nowrap' }}>{battery(c)}</TableCell>
                         <TableCell align="right">{energy(c)}</TableCell>
                         <TableCell>{cost(c)}</TableCell>
@@ -350,7 +355,7 @@ export default function Cargas() {
           </TableContainer>
           <CardContent sx={{ '&:last-child': { pb: 2 } }}>
             <Pager page={page} hasNext={hasNext} onPage={setPage} />
-            {rows.length > 0 && selected === null && <Hint sx={{ mt: 1.5 }}>Clique numa carga para ver a curva de carregamento.</Hint>}
+            {rows.length > 0 && selected === null && <Hint sx={{ mt: 1.5 }}>{t('charges.clickHint')}</Hint>}
           </CardContent>
         </Card>
       )}

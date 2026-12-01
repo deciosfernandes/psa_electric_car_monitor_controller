@@ -17,7 +17,8 @@ import ToggleButton from '@mui/material/ToggleButton'
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
 import Tooltip from '@mui/material/Tooltip'
 import { useControl } from '../components/useControl'
-import { fmtKm } from '../format'
+import { fmtDistance, fmtPct } from '../format'
+import { useT, type MessageKey, type TFunction } from '../i18n'
 import DashboardOutlined from '@mui/icons-material/DashboardOutlined'
 import EvStationOutlined from '@mui/icons-material/EvStationOutlined'
 import Logout from '@mui/icons-material/Logout'
@@ -40,14 +41,14 @@ import { apiGet, apiSend, type CarSummary } from '../api'
 import { selectVin } from '../lib/car'
 import { useStatus } from '../useStatus'
 
-const NAV: { to: string; label: string; icon: ReactNode }[] = [
-  { to: '/', label: 'Painel', icon: <DashboardOutlined fontSize="small" /> },
-  { to: '/automacao', label: 'Automação', icon: <ScheduleOutlined fontSize="small" /> },
-  { to: '/cargas', label: 'Cargas', icon: <EvStationOutlined fontSize="small" /> },
-  { to: '/viagens', label: 'Viagens', icon: <MapOutlined fontSize="small" /> },
-  { to: '/consumo', label: 'Consumo', icon: <BarChartOutlined fontSize="small" /> },
-  { to: '/controlo', label: 'Controlo', icon: <TuneOutlined fontSize="small" /> },
-  { to: '/definicoes', label: 'Definições', icon: <SettingsOutlined fontSize="small" /> },
+const NAV: { to: string; label: MessageKey; icon: ReactNode }[] = [
+  { to: '/', label: 'nav.painel', icon: <DashboardOutlined fontSize="small" /> },
+  { to: '/automacao', label: 'nav.automacao', icon: <ScheduleOutlined fontSize="small" /> },
+  { to: '/cargas', label: 'nav.cargas', icon: <EvStationOutlined fontSize="small" /> },
+  { to: '/viagens', label: 'nav.viagens', icon: <MapOutlined fontSize="small" /> },
+  { to: '/consumo', label: 'nav.consumo', icon: <BarChartOutlined fontSize="small" /> },
+  { to: '/controlo', label: 'nav.controlo', icon: <TuneOutlined fontSize="small" /> },
+  { to: '/definicoes', label: 'nav.definicoes', icon: <SettingsOutlined fontSize="small" /> },
 ]
 
 function minutesAgo(iso: string): number {
@@ -57,6 +58,7 @@ function minutesAgo(iso: string): number {
 function LogoutButton() {
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const t = useT()
   const [busy, setBusy] = useState(false)
   const logout = async () => {
     setBusy(true)
@@ -70,37 +72,38 @@ function LogoutButton() {
   }
   return (
     <Button fullWidth variant="outlined" color="inherit" startIcon={<Logout fontSize="small" />} disabled={busy} onClick={() => void logout()} sx={{ mt: 1.5, borderColor: 'divider' }}>
-      Terminar sessão
+      {t('nav.logout')}
     </Button>
   )
 }
 
-function ageLabel(min: number): string {
-  if (min < 1) return 'agora mesmo'
-  return min < 60 ? `há ${min} min` : `há ${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`
+function ageLabel(t: TFunction, min: number): string {
+  if (min < 1) return t('common.justNow')
+  return min < 60 ? t('common.agoMin', { n: min }) : t('car.agoHoursMin', { h: Math.floor(min / 60), m: String(min % 60).padStart(2, '0') })
 }
 
 /** Auto (follow the OS) / light / dark; MUI remembers the choice in localStorage. */
 function ThemeToggle() {
   const { mode, setMode } = useColorScheme()
+  const t = useT()
   if (!mode) return null // first render before MUI resolves the stored mode
   const opts = [
-    { value: 'system', label: 'automático', icon: <SettingsBrightness sx={{ fontSize: 16 }} /> },
-    { value: 'light', label: 'claro', icon: <LightMode sx={{ fontSize: 16 }} /> },
-    { value: 'dark', label: 'escuro', icon: <DarkMode sx={{ fontSize: 16 }} /> },
+    { value: 'system', label: t('car.themeSystem'), icon: <SettingsBrightness sx={{ fontSize: 16 }} /> },
+    { value: 'light', label: t('car.themeLight'), icon: <LightMode sx={{ fontSize: 16 }} /> },
+    { value: 'dark', label: t('car.themeDark'), icon: <DarkMode sx={{ fontSize: 16 }} /> },
   ] as const
   return (
     <ToggleButtonGroup
       exclusive
       size="small"
       value={mode}
-      aria-label="Tema"
+      aria-label={t('car.theme')}
       onChange={(_, v: 'system' | 'light' | 'dark' | null) => v && setMode(v)}
       sx={{ '& .MuiToggleButton-root': { p: 0.5, color: 'text.secondary' }, '& .MuiToggleButton-root.Mui-selected': { color: 'primary.main' } }}
     >
       {opts.map((o) => (
-        <Tooltip key={o.value} title={`Tema ${o.label}`}>
-          <ToggleButton value={o.value} aria-label={`Tema ${o.label}`}>
+        <Tooltip key={o.value} title={o.label}>
+          <ToggleButton value={o.value} aria-label={o.label}>
             {o.icon}
           </ToggleButton>
         </Tooltip>
@@ -112,6 +115,7 @@ function ThemeToggle() {
 /** Car name; with more than one car on the PSA account it opens a menu to switch the car every page shows. */
 function CarPicker({ name, vin }: { name: string; vin?: string }) {
   const qc = useQueryClient()
+  const t = useT()
   const cars = useQuery({ queryKey: ['cars'], queryFn: () => apiGet<CarSummary[]>('/api/cars'), staleTime: 60_000 })
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const list = cars.data ?? []
@@ -130,7 +134,7 @@ function CarPicker({ name, vin }: { name: string; vin?: string }) {
   return (
     <>
       <ButtonBase
-        aria-label={`Carro: ${name}. Mudar de carro`}
+        aria-label={t('car.switchAria', { name })}
         aria-haspopup="menu"
         onClick={(e) => setAnchor(e.currentTarget)}
         sx={{ maxWidth: '100%', borderRadius: 1, justifyContent: 'flex-start', gap: 0.25 }}
@@ -141,7 +145,7 @@ function CarPicker({ name, vin }: { name: string; vin?: string }) {
       <Menu anchorEl={anchor} open={anchor !== null} onClose={() => setAnchor(null)}>
         {list.map((c) => (
           <MenuItem key={c.vin} selected={c.vin === vin} onClick={() => pick(c.vin)}>
-            <ListItemText primary={c.name ?? c.vin} secondary={c.soc != null ? `${Math.round(c.soc)} %${c.charging ? ' · a carregar' : ''}` : undefined} />
+            <ListItemText primary={c.name ?? c.vin} secondary={c.soc != null ? `${fmtPct(Math.round(c.soc))}${c.charging ? ` · ${t('car.chargingLower')}` : ''}` : undefined} />
           </MenuItem>
         ))}
       </Menu>
@@ -153,9 +157,10 @@ function CarPicker({ name, vin }: { name: string; vin?: string }) {
 function CarCard() {
   const { data } = useStatus()
   const { run, pending, toast } = useControl()
+  const t = useT()
   const car = data?.car ?? null
   const soc = car?.soc ?? null
-  const state = !car || car.plugged == null ? null : car.charging ? 'A carregar' : car.plugged ? 'Ligado' : 'Desligado'
+  const state = !car || car.plugged == null ? null : car.charging ? t('car.charging') : car.plugged ? t('car.plugged') : t('car.unplugged')
   const mqtt = data?.mqtt_connected
   return (
     <Box sx={{ border: 1, borderColor: 'divider', borderRadius: '14px', p: 1.5, mb: 2, bgcolor: 'background.paper' }} aria-live="polite">
@@ -164,14 +169,14 @@ function CarCard() {
           <DirectionsCarFilled fontSize="small" />
         </Box>
         <Box sx={{ minWidth: 0, flexGrow: 1 }}>
-          <CarPicker name={data?.car_name ?? 'O meu carro'} vin={car?.vin} />
+          <CarPicker name={data?.car_name ?? t('car.myCar')} vin={car?.vin} />
           <Typography variant="caption" component="div" sx={{ color: 'text.secondary', lineHeight: 1.3 }}>
-            {car ? [state, ageLabel(minutesAgo(car.at))].filter(Boolean).join(' · ') : data ? 'Sem dados do carro' : 'A atualizar…'}
+            {car ? [state, ageLabel(t, minutesAgo(car.at))].filter(Boolean).join(' · ') : data ? t('car.noData') : t('car.updating')}
           </Typography>
         </Box>
-        <Tooltip title="Atualizar dados (acorda o carro)">
+        <Tooltip title={t('car.refreshTip')}>
           <span>
-            <IconButton size="small" aria-label="Atualizar dados do carro" disabled={!car || pending !== null} onClick={() => void run('wakeup', '/api/control/wakeup')}>
+            <IconButton size="small" aria-label={t('car.refreshAria')} disabled={!car || pending !== null} onClick={() => void run('wakeup', '/api/control/wakeup')}>
               {pending === 'wakeup' ? <CircularProgress size={16} /> : <Refresh fontSize="small" />}
             </IconButton>
           </span>
@@ -191,21 +196,21 @@ function CarCard() {
               {car.charging && <BoltOutlined sx={{ fontSize: 16, color: 'success.main' }} aria-hidden="true" />}
               {car.range_km != null && (
                 <Typography variant="body2" sx={{ color: 'text.secondary', fontWeight: 600 }}>
-                  {fmtKm(car.range_km)}
+                  {fmtDistance(car.range_km)}
                 </Typography>
               )}
             </Stack>
           </Stack>
-          {soc != null && <LinearProgress variant="determinate" value={soc} color={car.charging ? 'success' : 'primary'} aria-label="Bateria" sx={{ mt: 1, height: 4, borderRadius: 2 }} />}
+          {soc != null && <LinearProgress variant="determinate" value={soc} color={car.charging ? 'success' : 'primary'} aria-label={t('car.battery')} sx={{ mt: 1, height: 4, borderRadius: 2 }} />}
         </Box>
       )}
 
       <Stack direction="row" sx={{ mt: 1.5, pt: 1.25, borderTop: 1, borderColor: 'divider', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Tooltip title={mqtt ? 'Ligação MQTT ativa: comandos e atualizações em tempo real' : 'Sem ligação MQTT: comandos e atualizações em tempo real indisponíveis'}>
+        <Tooltip title={mqtt ? t('car.mqttOnTip') : t('car.mqttOffTip')}>
           <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
             <Box component="span" aria-hidden="true" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: mqtt ? 'success.main' : 'error.main' }} />
             <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              MQTT {mqtt ? 'ligado' : 'desligado'}
+              {mqtt ? t('car.mqttOn') : t('car.mqttOff')}
             </Typography>
           </Stack>
         </Tooltip>
@@ -218,10 +223,11 @@ function CarCard() {
 
 /** Navigation column; `onNavigate` closes the phone drawer after a choice. */
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+  const t = useT()
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', p: 1.5 }}>
       <CarCard />
-      <List component="nav" aria-label="Principal" dense disablePadding>
+      <List component="nav" aria-label={t('nav.main')} dense disablePadding>
         {NAV.map(({ to, label, icon }) => (
           <ListItemButton
             key={to}
@@ -238,7 +244,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             }}
           >
             <ListItemIcon sx={{ minWidth: 34, color: 'inherit' }}>{icon}</ListItemIcon>
-            <ListItemText primary={label} slotProps={{ primary: { sx: { fontSize: 14, fontWeight: 'inherit' } } }} />
+            <ListItemText primary={t(label)} slotProps={{ primary: { sx: { fontSize: 14, fontWeight: 'inherit' } } }} />
           </ListItemButton>
         ))}
       </List>

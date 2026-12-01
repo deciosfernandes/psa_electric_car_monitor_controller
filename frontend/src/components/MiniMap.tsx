@@ -2,6 +2,7 @@ import Box from '@mui/material/Box'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { useEffect, useRef } from 'react'
+import { useT } from '../i18n'
 
 export interface LatLon {
   lat: number
@@ -21,6 +22,7 @@ const cssColor = (name: string, fallback: string): string => getComputedStyle(do
  *  With exactly two markers and no radius (a trip) the first is the start (green), the second the end (red),
  *  joined by a dashed line. */
 export function MiniMap({ markers, radiusM, onPick }: Props) {
+  const t = useT()
   const el = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
   const layer = useRef<L.LayerGroup | null>(null)
@@ -36,9 +38,9 @@ export function MiniMap({ markers, radiusM, onPick }: Props) {
     m.on('click', (e: L.LeafletMouseEvent) => pick.current?.(e.latlng.lat, e.latlng.lng))
     map.current = m
     // The map may mount inside a container that is still being laid out (expanding row): re-measure once.
-    const t = window.setTimeout(() => m.invalidateSize(), 50)
+    const timer = window.setTimeout(() => m.invalidateSize(), 50)
     return () => {
-      window.clearTimeout(t)
+      window.clearTimeout(timer)
       m.remove()
       map.current = null
       layer.current = null
@@ -67,8 +69,8 @@ export function MiniMap({ markers, radiusM, onPick }: Props) {
     if (trip) {
       L.polyline(points, { color: primary, weight: 2.5, dashArray: '6 6', opacity: 0.9 }).addTo(g)
       const ends = [
-        { p: points[0], color: cssColor('--ok', '#22c55e'), label: 'Partida' },
-        { p: points[1], color: cssColor('--ponta', '#ef4444'), label: 'Chegada' },
+        { p: points[0], color: cssColor('--ok', '#22c55e'), label: t('map.start') },
+        { p: points[1], color: cssColor('--ponta', '#ef4444'), label: t('map.end') },
       ]
       ends.forEach(({ p, color, label }) =>
         L.circleMarker(p, { radius: 7, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1 }).bindTooltip(label).addTo(g),
@@ -84,7 +86,7 @@ export function MiniMap({ markers, radiusM, onPick }: Props) {
     } else {
       m.setView(points[0], 15)
     }
-  }, [key, radiusM])
+  }, [key, radiusM, t])
 
-  return <Box ref={el} aria-label="Mapa" sx={{ height: { xs: 220, sm: 256 }, width: '100%', borderRadius: 2, overflow: 'hidden', zIndex: 0 }} />
+  return <Box ref={el} aria-label={t('map.label')} sx={{ height: { xs: 220, sm: 256 }, width: '100%', borderRadius: 2, overflow: 'hidden', zIndex: 0 }} />
 }

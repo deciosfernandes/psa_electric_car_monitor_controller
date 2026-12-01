@@ -15,12 +15,13 @@ import { Fragment, useState, type FormEvent } from 'react'
 import { apiGet, apiSend, type Place } from '../api'
 import { useStatus } from '../useStatus'
 import { MiniMap } from './MiniMap'
-import { ageText } from '../format'
+import { ageText, currencySymbol } from '../format'
+import { useT, type TFunction } from '../i18n'
 import { ConfirmButton, Hint, Section } from './ui'
 
-const KIND_TEXT = { home: 'Casa', work: 'Trabalho', other: 'Outro' } as const
+const KINDS = ['home', 'work', 'other'] as const
 const KIND_COLOR = { home: 'primary', work: 'secondary', other: 'default' } as const
-const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Erro inesperado')
+const errorText = (e: unknown, t: TFunction) => (e instanceof Error ? e.message : t('common.unexpectedError'))
 
 // Map starts over Casa (else Trabalho, else Ponta Delgada) until a point is chosen.
 const blank = (places: Place[] = []): Place => {
@@ -29,6 +30,7 @@ const blank = (places: Place[] = []): Place => {
 }
 
 export function PlacesEditor() {
+  const t = useT()
   const qc = useQueryClient()
   const places = useQuery({ queryKey: ['places'], queryFn: () => apiGet<Place[]>('/api/places') })
   const age = ageText(useStatus().data?.position_age_min ?? null)
@@ -60,17 +62,17 @@ export function PlacesEditor() {
 
   return (
     <Section
-      title="Locais"
+      title={t('places.title')}
       action={
         !draft && (
           <Button variant="outlined" size="small" startIcon={<Add />} onClick={() => open(blank(places.data))}>
-            Adicionar local
+            {t('places.add')}
           </Button>
         )
       }
     >
-      <Hint sx={{ mb: 1.5 }}>A automação tarifária aplica-se em Casa; o preço por kWh só se define para locais do tipo Outro.</Hint>
-      {places.isError && <Hint sx={{ color: 'error.main' }}>Não foi possível obter os locais.</Hint>}
+      <Hint sx={{ mb: 1.5 }}>{t('places.hint')}</Hint>
+      {places.isError && <Hint sx={{ color: 'error.main' }}>{t('places.loadError')}</Hint>}
       {list.length > 0 && (
         <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, border: 1, borderColor: 'divider', borderRadius: 2 }}>
           {list.map((p, i) => (
@@ -91,24 +93,24 @@ export function PlacesEditor() {
                 <Box sx={{ flex: '1 1 180px', minWidth: 0 }}>
                   <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
                     <Typography sx={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</Typography>
-                    <Chip size="small" variant="outlined" color={KIND_COLOR[p.kind]} label={KIND_TEXT[p.kind]} />
+                    <Chip size="small" variant="outlined" color={KIND_COLOR[p.kind]} label={t(`place.${p.kind}`)} />
                   </Stack>
                   <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                    Raio {p.radius_m} m{p.price_eur_kwh != null && ` · ${p.price_eur_kwh} €/kWh`}
+                    {t('places.radius', { m: p.radius_m })}{p.price_eur_kwh != null && ` · ${p.price_eur_kwh} ${currencySymbol()}/kWh`}
                   </Typography>
                 </Box>
                 <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
                   <Button size="small" startIcon={<EditOutlined />} onClick={() => open(p)}>
-                    Editar
+                    {t('common.edit')}
                   </Button>
                   <ConfirmButton
                     size="small"
                     color="error"
-                    question={`Remover ${p.name}?`}
+                    question={t('places.removeQuestion', { name: p.name })}
                     disabled={remove.isPending}
                     onConfirm={() => p.id !== null && remove.mutate(p.id)}
                   >
-                    Remover
+                    {t('places.remove')}
                   </ConfirmButton>
                 </Stack>
               </Box>
@@ -116,7 +118,7 @@ export function PlacesEditor() {
           ))}
         </Box>
       )}
-      {places.data?.length === 0 && !draft && <Hint>Sem locais definidos.</Hint>}
+      {places.data?.length === 0 && !draft && <Hint>{t('places.empty')}</Hint>}
 
       {draft && (
         <Box
@@ -129,14 +131,14 @@ export function PlacesEditor() {
           sx={{ mt: 2, pt: 2, borderTop: 1, borderColor: 'divider' }}
         >
           <Typography variant="h3" sx={{ mb: 2 }}>
-            {draft.id === null ? 'Novo local' : `Editar ${draft.name || 'local'}`}
+            {draft.id === null ? t('places.new') : t('places.editNamed', { name: draft.name || t('places.place') })}
           </Typography>
           <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', md: 'minmax(260px, 1fr) 1.4fr' }, alignItems: 'start' }}>
             <Stack spacing={2} sx={{ minWidth: 0 }}>
-              <TextField label="Nome" slotProps={{ htmlInput: { maxLength: 60 } }} value={draft.name} onChange={(e) => set({ name: e.target.value })} />
+              <TextField label={t('places.name')} slotProps={{ htmlInput: { maxLength: 60 } }} value={draft.name} onChange={(e) => set({ name: e.target.value })} />
               <TextField
                 select
-                label="Tipo"
+                label={t('places.kind')}
                 slotProps={{ select: { native: true } }}
                 value={draft.kind}
                 onChange={(e) => {
@@ -144,15 +146,15 @@ export function PlacesEditor() {
                   set({ kind, price_eur_kwh: kind === 'other' ? draft.price_eur_kwh : null })
                 }}
               >
-                {Object.entries(KIND_TEXT).map(([k, t]) => (
+                {KINDS.map((k) => (
                   <option key={k} value={k}>
-                    {t}
+                    {t(`place.${k}`)}
                   </option>
                 ))}
               </TextField>
               <Box sx={{ px: 0.5 }}>
                 <Typography id="place-radius-label" variant="body2" sx={{ fontWeight: 600 }}>
-                  Raio: {draft.radius_m} m
+                  {t('places.radiusLabel', { m: draft.radius_m })}
                 </Typography>
                 <Slider
                   aria-labelledby="place-radius-label"
@@ -167,7 +169,7 @@ export function PlacesEditor() {
               </Box>
               {draft.kind === 'other' && (
                 <TextField
-                  label="Preço (€/kWh)"
+                  label={t('places.price', { symbol: currencySymbol() })}
                   type="number"
                   slotProps={{ htmlInput: { min: 0, step: 0.01 } }}
                   value={draft.price_eur_kwh ?? ''}
@@ -180,13 +182,13 @@ export function PlacesEditor() {
                 <MiniMap markers={[{ lat: draft.lat, lon: draft.lon }]} radiusM={draft.radius_m} onPick={(lat, lon) => set({ lat, lon })} />
               </Box>
               <Hint sx={{ mt: 1, fontSize: 12 }}>
-                Clique no mapa para definir o ponto ({draft.lat.toFixed(5)}, {draft.lon.toFixed(5)}).
+                {t('places.pickHint', { point: `${draft.lat.toFixed(5)}, ${draft.lon.toFixed(5)}` })}
               </Hint>
             </Box>
           </Box>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} useFlexGap sx={{ mt: 2.5, flexWrap: 'wrap' }}>
             <Button variant="contained" type="submit" disabled={draft.name.trim() === '' || fromCar.isPending} loading={save.isPending}>
-              Guardar
+              {t('common.save')}
             </Button>
             {draft.id === null && (
               <Button
@@ -197,16 +199,16 @@ export function PlacesEditor() {
                 onClick={() => fromCar.mutate(draft)}
                 sx={{ whiteSpace: 'normal' }}
               >
-                Usar posição atual do carro{age && ` (${age})`}
+                {t('places.fromCar')}{age && ` (${age})`}
               </Button>
             )}
-            <Button onClick={() => open(null)}>Cancelar</Button>
+            <Button onClick={() => open(null)}>{t('common.cancel')}</Button>
           </Stack>
         </Box>
       )}
       {error != null && (
         <Alert severity="error" sx={{ mt: 2 }}>
-          {errorText(error)}
+          {errorText(error, t)}
         </Alert>
       )}
     </Section>

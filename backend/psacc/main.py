@@ -18,7 +18,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import setup_flow, store
-from .api import GatewayFactory, init_state, pt_detail, start_car, stop_car
+from .api import GatewayFactory, init_state, start_car, stop_car, validation_detail
 from .api import auth as auth_api
 from .api import automation as automation_api
 from .api import control as control_api
@@ -27,6 +27,7 @@ from .api import places as places_api
 from .api import setup as setup_api
 from .api import status as status_api
 from .fake_gateway import FakeGateway, default_snapshot
+from .i18n import t
 from .auth import LoginRateLimiter, require_login
 from .notify import DiscordNotifier, QueuedNotifier
 
@@ -46,7 +47,7 @@ class SpaStaticFiles(StaticFiles):
 
     async def get_response(self, path: str, scope):
         if scope["path"] == "/api" or scope["path"].startswith("/api/"):
-            raise HTTPException(404, "Não encontrado")  # never shadow API routes with the SPA
+            raise HTTPException(404, t("http.not_found"))  # never shadow API routes with the SPA
         try:
             return await super().get_response(path, scope)
         except StarletteHTTPException as exc:  # what StaticFiles raises
@@ -108,13 +109,13 @@ def create_app(db_url: str | None = None, gateway_factory: GatewayFactory | None
             and request.headers.get(CSRF_HEADER) != CSRF_VALUE
         ):
             return JSONResponse(
-                status_code=403, content={"detail": f"Pedido recusado: falta o cabeçalho {CSRF_HEADER}"}
+                status_code=403, content={"detail": t("http.csrf", header=CSRF_HEADER)}
             )
         return await call_next(request)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
-        return JSONResponse(status_code=422, content={"detail": pt_detail(list(exc.errors()))})
+        return JSONResponse(status_code=422, content={"detail": validation_detail(list(exc.errors()))})
 
     @app.get("/api/health")
     def health() -> dict:

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import requests
 
+from psacc.i18n import Locale, t
 from psacc.store import AppConfig
 
 logger = logging.getLogger(__name__)
@@ -17,64 +18,36 @@ TIMEOUT_S = 10
 @dataclass(frozen=True)
 class NotificationType:
     key: str
-    group: str
-    label: str
-    description: str
+    group_key: str  # "failures" | "charge" | "automation" | "cable"
     default: bool
+
+    # texts in the configured language, read when asked (the catalogue follows a language change at once)
+    @property
+    def group(self) -> str:
+        return t(f"notif.group.{self.group_key}")
+
+    @property
+    def label(self) -> str:
+        return t(f"notif.{self.key}.label")
+
+    @property
+    def description(self) -> str:
+        return t(f"notif.{self.key}.description")
 
 
 # Ordered as the Notificações tab lists them. A key missing from AppConfig.notifications takes its default here.
+# Texts: i18n.CATALOGUE "notif.<key>.label" / "notif.<key>.description" / "notif.group.<group_key>".
 NOTIFICATION_TYPES: tuple[NotificationType, ...] = (
-    NotificationType(
-        "psa_auth", "Falhas", "Sessão PSA perdida",
-        "A sessão da conta PSA expirou e é preciso refazer o login.",
-        True,
-    ),
-    NotificationType(
-        "mqtt", "Falhas", "Ligação MQTT em baixo",
-        "A ligação MQTT à PSA está em baixo há mais de 15 minutos.",
-        True,
-    ),
-    NotificationType(
-        "command_failed", "Falhas", "Comando falhado",
-        "Um comando da automação falhou após todas as tentativas.",
-        True,
-    ),
-    NotificationType(
-        "charge_started", "Carga", "Carga iniciada",
-        "Início de uma carga, com o local e a bateria.",
-        True,
-    ),
-    NotificationType(
-        "charge_ended", "Carga", "Carga terminada",
-        "Fim de uma carga, com kWh, custo, bateria final e duração.",
-        True,
-    ),
-    NotificationType(
-        "command_ok", "Automação", "Comando confirmado",
-        "Um comando da automação (diferido ligado ou desligado) foi confirmado.",
-        False,
-    ),
-    NotificationType(
-        "manual_ended", "Automação", "Carga manual terminada",
-        "O \"Carregar agora\" terminou (cancelado, cabo desligado ou limite).",
-        False,
-    ),
-    NotificationType(
-        "cable_plugged", "Cabo e limite", "Cabo ligado",
-        "O cabo de carga foi ligado.",
-        False,
-    ),
-    NotificationType(
-        "cable_unplugged", "Cabo e limite", "Cabo desligado",
-        "O cabo de carga foi desligado.",
-        False,
-    ),
-    NotificationType(
-        "battery_limit", "Cabo e limite", "Limite da bateria atingido",
-        "A carga parou no limite da bateria.",
-        False,
-    ),
+    NotificationType("psa_auth", "failures", True),
+    NotificationType("mqtt", "failures", True),
+    NotificationType("command_failed", "failures", True),
+    NotificationType("charge_started", "charge", True),
+    NotificationType("charge_ended", "charge", True),
+    NotificationType("command_ok", "automation", False),
+    NotificationType("manual_ended", "automation", False),
+    NotificationType("cable_plugged", "cable", False),
+    NotificationType("cable_unplugged", "cable", False),
+    NotificationType("battery_limit", "cable", False),
 )
 NOTIFICATION_KEYS = frozenset(t.key for t in NOTIFICATION_TYPES)
 
@@ -100,10 +73,10 @@ class DiscordNotifier:
             self._post(cfg.discord_webhook, msg)
 
     def test(self) -> bool:
-        url = self._get_cfg().discord_webhook
-        if not url:
+        cfg = self._get_cfg()
+        if not cfg.discord_webhook:
             return False
-        return self._post(url, "✅ PSACC ligado ao Discord")
+        return self._post(cfg.discord_webhook, t("notify.test", Locale(language=cfg.language)))
 
     def _post(self, url: str, msg: str) -> bool:
         if len(msg) > DISCORD_CONTENT_LIMIT:

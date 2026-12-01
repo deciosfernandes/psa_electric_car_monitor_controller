@@ -13,6 +13,7 @@ from sqlmodel import Field as SQLField
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from . import settings
+from .i18n import Currency, DateFormat, Language, Units, t
 from .history.charges import ChargeSample, ChargeSession, session_kwh
 from .history.cost import session_cost
 from .history.trips import Trip
@@ -39,6 +40,11 @@ class AppConfig(BaseModel):
     vins: list[str] = []  # every car of the PSA account, default car first (empty: from before multi-car)
     battery_capacity_kwh: float = Field(46, ge=10, le=150)  # legacy, see above
     session_epoch: int = 0  # bumped on password change: sessions issued before it stop being valid
+    # locale (global): language of every server text, and how numbers/dates/distances/money are shown
+    language: Language = "pt"
+    date_format: DateFormat = "dmy"
+    units: Units = "metric"
+    currency: Currency = "EUR"  # symbol only: amounts are stored as entered, never converted
 
 
 _CAR_FIELDS = {"automation_enabled", "battery_limit_enabled", "offset_min", "battery_limit", "battery_capacity_kwh"}
@@ -285,6 +291,11 @@ def _ensure_config() -> None:
             s.rollback()  # another process/thread inserted it first: keep theirs
 
 
+def is_open() -> bool:
+    """The database was initialised (``init_db``); nothing is created by asking."""
+    return _engine is not None
+
+
 def _session() -> Session:
     if _engine is None:
         init_db()
@@ -474,7 +485,7 @@ def save_place(p: Place) -> Place:
         if p.kind in ("home", "work"):
             clash = s.exec(select(PlaceRow).where(PlaceRow.kind == p.kind, PlaceRow.id != p.id)).first()
             if clash is not None:
-                raise ValueError("Já existe um local de casa" if p.kind == "home" else "Já existe um local de trabalho")
+                raise ValueError(t("places.home_exists" if p.kind == "home" else "places.work_exists"))
         row = PlaceRow(**p.model_dump())
         row = s.merge(row)
         s.commit()

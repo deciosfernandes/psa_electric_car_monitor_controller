@@ -18,20 +18,16 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
 import Typography from '@mui/material/Typography'
 import { useId, useRef, useState } from 'react'
 import type { DayType, PeriodType, Price, Slot, Tariff } from '../api'
-import { fmtClock, fmtMinutes } from '../format'
-import { CELLS, cellsToSlots, isoToPt, paintCells, PERIOD_COLOR, PERIODS, ptToIso, slotsToCells, STEP } from '../lib/slots'
+import { currencySymbol, fmtClock, fmtMinutes, intlLocale } from '../format'
+import { useLocale, useT, type TFunction } from '../i18n'
+import { CELLS, cellsToSlots, isoToText, paintCells, PERIOD_COLOR, PERIODS, slotsToCells, STEP, textToIso } from '../lib/slots'
 import { Hint, Label, Segmented } from './ui'
 
-const ROWS: { type: DayType; label: string }[] = [
-  { type: 'weekday', label: 'Dias úteis' },
-  { type: 'saturday', label: 'Sábado' },
-  { type: 'sunday', label: 'Domingo' },
-]
-const MONTHS = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
+const DAY_TYPES: DayType[] = ['weekday', 'saturday', 'sunday']
+const dayRows = (t: TFunction) => DAY_TYPES.map((type) => ({ type, label: t(`tariff.day.${type}`) }))
 
-const kwhFmt = new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 4, maximumFractionDigits: 4 })
-
-const summary = (slots: Slot[]) => slots.map((s) => `${s.period} ${fmtMinutes(s.start)}–${fmtMinutes(s.end)}`).join(' · ')
+const summary = (slots: Slot[], t: TFunction) =>
+  slots.map((s) => `${t(`period.${s.period}`)} ${fmtMinutes(s.start)}–${fmtMinutes(s.end)}`).join(' · ')
 
 const toMinutes = (clock: string) => {
   const [h, m] = clock.split(':').map(Number)
@@ -50,7 +46,8 @@ function Dot({ period }: { period: PeriodType }) {
 
 /** Period name as a chip with its colour dot. */
 export function PeriodChip({ period, ...props }: { period: PeriodType } & Omit<ChipProps, 'label' | 'icon'>) {
-  return <Chip size="small" variant="outlined" icon={<Dot period={period} />} label={period} sx={{ pl: 0.75, '& .MuiChip-icon': { ml: 0 } }} {...props} />
+  const t = useT()
+  return <Chip size="small" variant="outlined" icon={<Dot period={period} />} label={t(`period.${period}`)} sx={{ pl: 0.75, '& .MuiChip-icon': { ml: 0 } }} {...props} />
 }
 
 /** Native select in an MUI field: works with touch pickers on phones and with plain change events. */
@@ -76,6 +73,9 @@ interface Props {
 
 /** Season switch, month chips and the weekly 3 x 96 grid; edits are reported through onChange. */
 export function TariffEditor({ tariff, onChange }: Props) {
+  const t = useT()
+  const ROWS = dayRows(t)
+  const MONTHS = t('tariff.monthsShort').split(' ')
   const [seasonIdx, setSeasonIdx] = useState(0)
   const [brush, setBrush] = useState<PeriodType>('vazio')
   const drag = useRef<DragState | null>(null)
@@ -139,7 +139,7 @@ export function TariffEditor({ tariff, onChange }: Props) {
 
   function apply() {
     if (form.end <= form.start) {
-      setFormError('O fim tem de ser depois do início.')
+      setFormError(t('tariff.endAfterStart'))
       return
     }
     setFormError(null)
@@ -147,23 +147,23 @@ export function TariffEditor({ tariff, onChange }: Props) {
   }
 
   const paintingText = painting
-    ? `${ROWS.find((r) => r.type === painting.row)?.label}: ${fmtClock(Math.min(painting.a, painting.b) * STEP)}–${fmtClock((Math.max(painting.a, painting.b) + 1) * STEP)} → ${brush}`
+    ? `${ROWS.find((r) => r.type === painting.row)?.label}: ${fmtClock(Math.min(painting.a, painting.b) * STEP)}–${fmtClock((Math.max(painting.a, painting.b) + 1) * STEP)} → ${t(`period.${brush}`)}`
     : null
 
   return (
     <Stack spacing={2.5}>
       <Stack spacing={1.25}>
-        <Segmented label="Estação" value={String(idx)} options={tariff.seasons.map((s, i) => ({ value: String(i), label: s.name }))} onChange={(v) => setSeasonIdx(Number(v))} />
+        <Segmented label={t('tariff.season')} value={String(idx)} options={tariff.seasons.map((s, i) => ({ value: String(i), label: s.name }))} onChange={(v) => setSeasonIdx(Number(v))} />
         <Box>
-          <Hint sx={{ mb: 0.75 }}>Meses de {season.name} (toque noutro mês para o passar para esta estação):</Hint>
-          <Box role="group" aria-label={`Meses de ${season.name}`} sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+          <Hint sx={{ mb: 0.75 }}>{t('tariff.monthsHint', { season: season.name })}</Hint>
+          <Box role="group" aria-label={t('tariff.monthsAria', { season: season.name })} sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
             {MONTHS.map((name, i) => {
               const month = i + 1
               const mine = season.months.includes(month)
               return mine ? (
-                <Chip key={name} label={name} color="primary" aria-pressed title={`${name} pertence a ${season.name}`} />
+                <Chip key={name} label={name} color="primary" aria-pressed title={t('tariff.monthIn', { month: name, season: season.name })} />
               ) : (
-                <Chip key={name} label={name} variant="outlined" aria-pressed={false} title={`Passar ${name} para ${season.name}`} onClick={() => moveMonth(month)} />
+                <Chip key={name} label={name} variant="outlined" aria-pressed={false} title={t('tariff.monthMove', { month: name, season: season.name })} onClick={() => moveMonth(month)} />
               )
             })}
           </Box>
@@ -172,15 +172,15 @@ export function TariffEditor({ tariff, onChange }: Props) {
 
       <Box>
         <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1.5 }}>
-          <Label>Pincel</Label>
-          <ToggleButtonGroup exclusive size="small" value={brush} aria-label="Período a pintar" onChange={(_, v: PeriodType | null) => v && setBrush(v)}>
+          <Label>{t('tariff.brush')}</Label>
+          <ToggleButtonGroup exclusive size="small" value={brush} aria-label={t('tariff.brushAria')} onChange={(_, v: PeriodType | null) => v && setBrush(v)}>
             {PERIODS.map((p) => (
               <ToggleButton key={p} value={p} sx={{ gap: 0.75 }}>
-                <Dot period={p} /> {p}
+                <Dot period={p} /> {t(`period.${p}`)}
               </ToggleButton>
             ))}
           </ToggleButtonGroup>
-          <Hint sx={{ fontSize: 12 }}>Toque ou arraste sobre a grelha para pintar.</Hint>
+          <Hint sx={{ fontSize: 12 }}>{t('tariff.brushHint')}</Hint>
         </Stack>
 
         {ROWS.map(({ type, label }) => (
@@ -191,7 +191,7 @@ export function TariffEditor({ tariff, onChange }: Props) {
             <Box sx={{ minWidth: 0 }}>
               <Box
                 role="group"
-                aria-label={`${label}: ${summary(season.days[type])}`}
+                aria-label={`${label}: ${summary(season.days[type], t)}`}
                 sx={{
                   display: 'grid',
                   gridTemplateColumns: `repeat(${CELLS}, 1fr)`,
@@ -214,7 +214,7 @@ export function TariffEditor({ tariff, onChange }: Props) {
                     component="span"
                     key={i}
                     aria-hidden="true"
-                    title={`${fmtMinutes(i * STEP)} · ${p}`}
+                    title={`${fmtMinutes(i * STEP)} · ${t(`period.${p}`)}`}
                     sx={{
                       bgcolor: PERIOD_COLOR[p],
                       borderLeft: i === 0 ? 0 : i % 4 === 0 ? '1px solid var(--card)' : 0,
@@ -224,7 +224,7 @@ export function TariffEditor({ tariff, onChange }: Props) {
                 ))}
               </Box>
               <Typography variant="caption" component="div" sx={{ color: 'text.secondary', mt: 0.25, lineHeight: 1.4 }}>
-                {summary(season.days[type])}
+                {summary(season.days[type], t)}
               </Typography>
             </Box>
           </Box>
@@ -243,7 +243,7 @@ export function TariffEditor({ tariff, onChange }: Props) {
                   display: { xs: h % 6 === 0 ? 'inline' : 'none', sm: 'inline' },
                 }}
               >
-                {String(h).padStart(2, '0')}h
+                {fmtMinutes(h * 60)}
               </Box>
             ))}
           </Box>
@@ -259,34 +259,36 @@ export function TariffEditor({ tariff, onChange }: Props) {
 
       <Box component="fieldset" sx={{ border: 1, borderColor: 'divider', borderRadius: 2, p: 2, m: 0, minWidth: 0 }}>
         <Box component="legend" sx={{ px: 0.5 }}>
-          <Label>Editar por horas</Label>
+          <Label>{t('tariff.byHours')}</Label>
         </Box>
-        <Hint sx={{ mb: 1.5 }}>Alternativa precisa à grelha: escolha a linha, o intervalo e o período.</Hint>
+        <Hint sx={{ mb: 1.5 }}>{t('tariff.byHoursHint')}</Hint>
         <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(120px, 1fr)) auto' }, alignItems: 'center' }}>
-          <SelectField label="Linha" value={form.row} onChange={(v) => setForm({ ...form, row: v as DayType })}>
+          <SelectField label={t('tariff.row')} value={form.row} onChange={(v) => setForm({ ...form, row: v as DayType })}>
             {ROWS.map((r) => (
               <option key={r.type} value={r.type}>
                 {r.label}
               </option>
             ))}
           </SelectField>
-          <SelectField label="Período" value={form.period} onChange={(v) => setForm({ ...form, period: v as PeriodType })}>
+          <SelectField label={t('tariff.period')} value={form.period} onChange={(v) => setForm({ ...form, period: v as PeriodType })}>
             {PERIODS.map((p) => (
-              <option key={p}>{p}</option>
+              <option key={p} value={p}>
+                {t(`period.${p}`)}
+              </option>
             ))}
           </SelectField>
-          <SelectField label="Início" value={fmtClock(form.start)} onChange={(v) => setForm({ ...form, start: toMinutes(v) })}>
+          <SelectField label={t('tariff.start')} value={fmtClock(form.start)} onChange={(v) => setForm({ ...form, start: toMinutes(v) })}>
             {timeOptions(0, 1440 - STEP).map((m) => (
               <option key={m}>{fmtClock(m)}</option>
             ))}
           </SelectField>
-          <SelectField label="Fim" value={fmtClock(form.end)} onChange={(v) => setForm({ ...form, end: toMinutes(v) })}>
+          <SelectField label={t('tariff.end')} value={fmtClock(form.end)} onChange={(v) => setForm({ ...form, end: toMinutes(v) })}>
             {timeOptions(STEP, 1440).map((m) => (
               <option key={m}>{fmtClock(m)}</option>
             ))}
           </SelectField>
           <Button variant="outlined" onClick={apply} sx={{ gridColumn: { xs: '1 / -1', md: 'auto' }, height: 40 }}>
-            Aplicar
+            {t('tariff.apply')}
           </Button>
         </Box>
         {formError && (
@@ -301,29 +303,37 @@ export function TariffEditor({ tariff, onChange }: Props) {
 
 // ---- prices -------------------------------------------------------------------------------------------------------
 
-/** DD/MM/AAAA text input that reports an ISO date once the text is a real calendar date; follows `value` when it changes. */
+/** Date text input in the chosen date order; reports an ISO date once the text is a real calendar date and follows `value` when it changes. */
 function DateField({ value, onChange, label }: { value: string; onChange: (iso: string) => void; label: string }) {
-  const [text, setText] = useState(isoToPt(value))
+  const { t, locale } = useLocale()
+  const order = locale.date_format
+  const pattern = t(`tariff.datePattern.${order}`)
+  const [text, setText] = useState(isoToText(value, order))
+  const [seenOrder, setSeenOrder] = useState(order)
+  if (order !== seenOrder) {
+    setSeenOrder(order)
+    setText(isoToText(value, order))
+  }
   const [seen, setSeen] = useState(value)
   if (value !== seen) {
     setSeen(value)
-    setText(isoToPt(value))
+    setText(isoToText(value, order))
   }
-  const valid = ptToIso(text) !== null
+  const valid = textToIso(text, order) !== null
   return (
     <TextField
       value={text}
       error={!valid}
-      helperText={valid ? undefined : 'Data inválida (DD/MM/AAAA)'}
-      placeholder="DD/MM/AAAA"
+      helperText={valid ? undefined : t('tariff.invalidDate', { pattern })}
+      placeholder={pattern}
       sx={{ width: 136 }}
       slotProps={{ htmlInput: { 'aria-label': label, inputMode: 'numeric' } }}
       onChange={(e) => {
         setText(e.target.value)
-        const iso = ptToIso(e.target.value)
+        const iso = textToIso(e.target.value, order)
         if (iso) onChange(iso)
       }}
-      onBlur={() => setText(isoToPt(value))}
+      onBlur={() => setText(isoToText(value, order))}
     />
   )
 }
@@ -350,6 +360,9 @@ interface PriceProps {
 
 /** Prices per period, newest first; the latest one already valid is marked "em vigor". */
 export function PriceTable({ prices, today, onChange, vatPct }: PriceProps) {
+  const t = useT()
+  const unit = `${currencySymbol()}/kWh`
+  const kwhFmt = new Intl.NumberFormat(intlLocale(), { minimumFractionDigits: 4, maximumFractionDigits: 4 })
   const update = (i: number, patch: Partial<Price>) => onChange(prices.map((p, k) => (k === i ? withId({ ...p, ...patch }, p) : p)))
   const withVat = vatPct !== undefined && Number.isFinite(vatPct)
   return (
@@ -365,18 +378,18 @@ export function PriceTable({ prices, today, onChange, vatPct }: PriceProps) {
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
               <PeriodChip period={period} />
               <Button size="small" startIcon={<Add />} onClick={() => onChange([...prices, withId({ period, eur_kwh: rows[0]?.p.eur_kwh ?? 0, valid_from: today })])}>
-                Adicionar preço
+                {t('tariff.addPrice')}
               </Button>
             </Stack>
             {rows.length === 0 ? (
-              <Hint sx={{ mb: 1 }}>Sem preços.</Hint>
+              <Hint sx={{ mb: 1 }}>{t('tariff.noPrices')}</Hint>
             ) : (
               <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 2 }}>
                 <Table size="small" sx={{ minWidth: 330, '& td, & th': { px: 1 } }}>
                   <TableHead>
                     <TableRow>
-                      <TableCell>Preço s/ IVA</TableCell>
-                      <TableCell>Desde</TableCell>
+                      <TableCell>{t('tariff.priceNoVat')}</TableCell>
+                      <TableCell>{t('tariff.since')}</TableCell>
                       <TableCell padding="none" />
                     </TableRow>
                   </TableHead>
@@ -390,22 +403,22 @@ export function PriceTable({ prices, today, onChange, vatPct }: PriceProps) {
                             onChange={(e) => update(i, { eur_kwh: e.target.value === '' ? NaN : Number(e.target.value) })}
                             sx={{ width: 140 }}
                             slotProps={{
-                              htmlInput: { 'aria-label': `Preço ${period} (€/kWh)`, min: 0, step: 0.0001 },
-                              input: { endAdornment: <InputAdornment position="end">€/kWh</InputAdornment> },
+                              htmlInput: { 'aria-label': t('tariff.priceAria', { period: t(`period.${period}`), unit }), min: 0, step: 0.0001 },
+                              input: { endAdornment: <InputAdornment position="end">{unit}</InputAdornment> },
                             }}
                           />
                           {withVat && Number.isFinite(p.eur_kwh) && (
                             <Typography variant="caption" component="div" sx={{ color: 'text.secondary', mt: 0.25 }}>
-                              {kwhFmt.format(p.eur_kwh * (1 + vatPct / 100))} €/kWh c/ IVA
+                              {t('tariff.withVat', { price: kwhFmt.format(p.eur_kwh * (1 + vatPct / 100)), unit })}
                             </Typography>
                           )}
                         </TableCell>
                         <TableCell>
-                          <DateField label={`Em vigor desde (${period})`} value={p.valid_from} onChange={(iso) => update(i, { valid_from: iso })} />
-                          {i === current && <Chip size="small" color="success" variant="outlined" label="em vigor" sx={{ mt: 0.5, display: 'flex', width: 'fit-content' }} />}
+                          <DateField label={t('tariff.validFrom', { period: t(`period.${period}`) })} value={p.valid_from} onChange={(iso) => update(i, { valid_from: iso })} />
+                          {i === current && <Chip size="small" color="success" variant="outlined" label={t('tariff.current')} sx={{ mt: 0.5, display: 'flex', width: 'fit-content' }} />}
                         </TableCell>
                         <TableCell padding="none" sx={{ pt: 0.5 }}>
-                          <IconButton aria-label={`Remover preço ${period}`} onClick={() => onChange(prices.filter((_, k) => k !== i))}>
+                          <IconButton aria-label={t('tariff.removePrice', { period: t(`period.${period}`) })} onClick={() => onChange(prices.filter((_, k) => k !== i))}>
                             <DeleteOutlined fontSize="small" />
                           </IconButton>
                         </TableCell>

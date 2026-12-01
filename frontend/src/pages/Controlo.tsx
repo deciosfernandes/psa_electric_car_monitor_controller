@@ -17,7 +17,8 @@ import { ActivityList } from '../components/ActivityList'
 import { BatteryBar } from '../components/PainelCards'
 import { ConfirmButton, PageHeader, Section } from '../components/ui'
 import { useControl } from '../components/useControl'
-import { fmtHour } from '../format'
+import { fmtHour, fmtPct, fmtSpeed } from '../format'
+import { useT, type TFunction } from '../i18n'
 import { useStatus } from '../useStatus'
 
 type Last = { key: string; ok: boolean; message: string } | null
@@ -27,10 +28,11 @@ const DOT: Record<Tone, string> = { ok: 'success.main', warn: 'warning.main', pr
 const ICON = { fontSize: 'small', sx: { color: 'text.secondary' } } as const
 
 function Result({ last, ids }: { last: Last; ids: string[] }) {
+  const t = useT()
   if (!last || !ids.includes(last.key)) return null
   return (
     <Typography role="status" variant="caption" component="div" sx={{ mt: 1.5, fontWeight: 600, color: last.ok ? 'success.main' : 'error.main' }}>
-      {last.ok ? `Confirmado · ${last.message}` : `Falhou: ${last.message}`}
+      {last.ok ? t('control.confirmed', { message: last.message }) : t('control.failed', { message: last.message })}
     </Typography>
   )
 }
@@ -60,14 +62,15 @@ function ControlCard(props: { title: string; icon?: ReactNode; state: string; to
   )
 }
 
-function chargeState(car: CarSnapshot | null): { state: string; tone: Tone; detail?: string } {
-  if (!car || car.plugged == null) return { state: 'Desconhecido', tone: 'muted' }
-  if (car.charging) return { state: 'A carregar', tone: 'ok', detail: car.charge_rate_kmh ? `${car.charge_rate_kmh} km/h` : undefined }
-  if (car.plugged) return { state: 'Ligado, em espera', tone: 'primary' }
-  return { state: 'Desligado', tone: 'muted', detail: 'Cabo não ligado' }
+function chargeState(car: CarSnapshot | null, t: TFunction): { state: string; tone: Tone; detail?: string } {
+  if (!car || car.plugged == null) return { state: t('common.unknown'), tone: 'muted' }
+  if (car.charging) return { state: t('control.charging'), tone: 'ok', detail: car.charge_rate_kmh ? fmtSpeed(car.charge_rate_kmh) : undefined }
+  if (car.plugged) return { state: t('control.pluggedWaiting'), tone: 'primary' }
+  return { state: t('control.unplugged'), tone: 'muted', detail: t('control.noCable') }
 }
 
 export default function Controlo() {
+  const t = useT()
   const { data } = useStatus()
   const { run, pending, last, toast } = useControl()
   const activity = useQuery({ queryKey: ['activity', 'control'], queryFn: () => apiGet<Activity[]>('/api/activity?limit=100'), refetchInterval: 30_000 })
@@ -95,34 +98,35 @@ export default function Controlo() {
     )
   }
 
-  const charge = chargeState(car)
+  const charge = chargeState(car, t)
   const locked = car?.locked
   const precond = car?.precond_on
   const limit = data?.automation?.battery_limit_enabled ? data.automation.battery_limit : null
 
   return (
     <Box component="section">
-      <PageHeader title="Controlo" subtitle="Estado de cada função e as ações que o alteram" />
+      <PageHeader title={t('control.title')} subtitle={t('control.subtitle')} />
       {!car && (
         <Alert severity="info" sx={{ mb: 1.75 }}>
-          Sem ligação ao carro: configure a conta PSA em Definições.
+          {t('control.noCar')}
         </Alert>
       )}
 
       <Box sx={{ display: 'grid', gap: 1.75, mb: 1.75, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', xl: 'repeat(4, 1fr)' } }}>
         <ControlCard
-          title="Carga"
+          title={t('control.charge')}
           icon={<EvStationIcon {...ICON} />}
-          state={data?.override ? 'Carga manual' : charge.state}
+          state={data?.override ? t('control.manualCharge') : charge.state}
           tone={data?.override ? 'warn' : charge.tone}
           detail={
             <>
-              {data?.override ? `Desde ${fmtHour(data.override.started_at)}; a automação retoma ao desligar o cabo` : charge.detail}
+              {data?.override ? t('control.manualSince', { time: fmtHour(data.override.started_at) }) : charge.detail}
               {car?.soc != null && (
                 <Box sx={{ mt: 1.5 }}>
                   <BatteryBar soc={car.soc} limit={limit} height={8} />
                   <Box sx={{ mt: 0.75 }}>
-                    {Math.round(car.soc)} %{limit != null && ` · limite ${limit} %`}
+                    {fmtPct(Math.round(car.soc))}
+                    {limit != null && t('control.limit', { limit: fmtPct(limit) })}
                   </Box>
                 </Box>
               )}
@@ -132,48 +136,48 @@ export default function Controlo() {
           ids={['charge', 'cancel']}
         >
           {data?.override
-            ? btn('cancel', 'Cancelar carga manual', '/api/control/cancel-override', undefined, { primary: true })
-            : btn('charge', 'Carregar agora', '/api/control/charge-now', undefined, { primary: true, icon: <BoltIcon /> })}
+            ? btn('cancel', t('control.cancelManual'), '/api/control/cancel-override', undefined, { primary: true })
+            : btn('charge', t('control.chargeNow'), '/api/control/charge-now', undefined, { primary: true, icon: <BoltIcon /> })}
         </ControlCard>
 
         <ControlCard
-          title="Climatização"
+          title={t('control.climate')}
           icon={<AcUnitIcon {...ICON} />}
-          state={precond == null ? 'Desconhecido' : precond ? 'Ligada' : 'Desligada'}
+          state={precond == null ? t('common.unknown') : precond ? t('control.climateOn') : t('control.climateOff')}
           tone={precond ? 'ok' : 'muted'}
           last={last}
           ids={['precond-on', 'precond-off']}
         >
-          {precond !== true && btn('precond-on', 'Ligar', '/api/control/precondition', { on: true }, { primary: precond === false })}
-          {precond !== false && btn('precond-off', 'Desligar', '/api/control/precondition', { on: false })}
+          {precond !== true && btn('precond-on', t('control.turnOn'), '/api/control/precondition', { on: true }, { primary: precond === false })}
+          {precond !== false && btn('precond-off', t('control.turnOff'), '/api/control/precondition', { on: false })}
         </ControlCard>
 
         <ControlCard
-          title="Fechaduras"
+          title={t('control.locks')}
           icon={locked === false ? <LockOpenIcon fontSize="small" sx={{ color: 'warning.main' }} /> : <LockIcon {...ICON} />}
-          state={locked == null ? 'Desconhecido' : locked ? 'Trancado' : 'Destrancado'}
+          state={locked == null ? t('common.unknown') : locked ? t('control.locked') : t('control.unlocked')}
           tone={locked == null ? 'muted' : locked ? 'ok' : 'warn'}
           last={last}
           ids={['lock', 'unlock']}
         >
-          {locked !== true && btn('lock', 'Trancar', '/api/control/lock', { locked: true }, { primary: locked === false })}
-          {locked !== false && btn('unlock', 'Destrancar', '/api/control/lock', { locked: false }, { confirm: 'Destrancar o carro?' })}
+          {locked !== true && btn('lock', t('control.lock'), '/api/control/lock', { locked: true }, { primary: locked === false })}
+          {locked !== false && btn('unlock', t('control.unlock'), '/api/control/lock', { locked: false }, { confirm: t('control.unlockConfirm') })}
         </ControlCard>
 
         <ControlCard
-          title="Sinalizar"
+          title={t('control.signal')}
           icon={<CampaignIcon {...ICON} />}
-          state="Buzina e luzes"
-          detail="Para encontrar o carro"
+          state={t('control.hornLights')}
+          detail={t('control.findCar')}
           last={last}
           ids={['horn', 'lights']}
         >
-          {btn('lights', 'Piscar luzes', '/api/control/lights', undefined, { icon: <HighlightIcon /> })}
-          {btn('horn', 'Buzina', '/api/control/horn', undefined, { confirm: 'Tocar a buzina?', icon: <CampaignIcon /> })}
+          {btn('lights', t('control.flashLights'), '/api/control/lights', undefined, { icon: <HighlightIcon /> })}
+          {btn('horn', t('control.horn'), '/api/control/horn', undefined, { confirm: t('control.hornConfirm'), icon: <CampaignIcon /> })}
         </ControlCard>
       </Box>
 
-      <Section title="Comandos recentes">
+      <Section title={t('control.recent')}>
         <ActivityList items={commands} />
       </Section>
       {toast}

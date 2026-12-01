@@ -8,6 +8,7 @@ import LockIcon from '@mui/icons-material/Lock'
 import LockOpenIcon from '@mui/icons-material/LockOpen'
 import type { ReactNode } from 'react'
 import type { CarSnapshot } from '../api'
+import { useT } from '../i18n'
 import { ConfirmButton } from './ui'
 
 interface Props {
@@ -21,6 +22,7 @@ const ITEM = { flex: { xs: '1 1 140px', sm: '0 0 auto' } }
 
 /** Quick actions row; Trancar/Destrancar and Buzina ask for an inline confirmation first. */
 export function QuickActions({ car, run, pending }: Props) {
+  const t = useT()
   const off = !car || pending !== null
 
   function action(key: string, label: string, icon: ReactNode, path: string, body?: unknown, opts?: { primary?: boolean; confirm?: string }): ReactNode {
@@ -49,13 +51,13 @@ export function QuickActions({ car, run, pending }: Props) {
   const locked = car?.locked ?? false
   return (
     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-      {action('charge', 'Carregar agora', <BoltIcon />, '/api/control/charge-now', undefined, { primary: true })}
-      {action('precond', car?.precond_on ? 'Parar climatização' : 'Climatizar', <AcUnitIcon />, '/api/control/precondition', { on: !car?.precond_on })}
-      {action('lock', locked ? 'Destrancar' : 'Trancar', locked ? <LockOpenIcon /> : <LockIcon />, '/api/control/lock', { locked: !locked }, {
-        confirm: locked ? 'Destrancar o carro?' : 'Trancar o carro?',
+      {action('charge', t('quick.chargeNow'), <BoltIcon />, '/api/control/charge-now', undefined, { primary: true })}
+      {action('precond', car?.precond_on ? t('quick.precondStop') : t('quick.precond'), <AcUnitIcon />, '/api/control/precondition', { on: !car?.precond_on })}
+      {action('lock', locked ? t('quick.unlock') : t('quick.lock'), locked ? <LockOpenIcon /> : <LockIcon />, '/api/control/lock', { locked: !locked }, {
+        confirm: locked ? t('quick.unlockConfirm') : t('quick.lockConfirm'),
       })}
-      {action('lights', 'Luzes', <HighlightIcon />, '/api/control/lights')}
-      {action('horn', 'Buzina', <CampaignIcon />, '/api/control/horn', undefined, { confirm: 'Tocar a buzina?' })}
+      {action('lights', t('quick.lights'), <HighlightIcon />, '/api/control/lights')}
+      {action('horn', t('quick.horn'), <CampaignIcon />, '/api/control/horn', undefined, { confirm: t('quick.hornConfirm') })}
     </Box>
   )
 }

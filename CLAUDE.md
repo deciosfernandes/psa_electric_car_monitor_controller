@@ -7,7 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 psacc: single-user app that controls the cars of one PSA account (e.g. a Peugeot e-208) through PSA's reverse-engineered Connected Car v4 REST API
 and MQTT remote broker, and automates charging around the EDA (Azores) tri-hourly tariff: start at the
 beginning of the off-peak period (+offset), defer before it ends. `backend/` (Python package `psacc`, FastAPI) +
-`frontend/` (Vite/React/TS). One Docker image; all state in `/data`. UI text is pt-PT (24h, DD/MM/AAAA, EUR);
+`frontend/` (Vite/React/TS). One Docker image; all state in `/data`. UI text is pt-PT by default or English (`frontend/src/i18n`, `backend/psacc/i18n.py`;
+language, date format, units and currency symbol are user settings; 24 h times; amounts never converted);
 scheduling timezone `Atlantic/Azores`, timestamps stored in UTC. The legacy Flask/Dash app was removed.
 
 ## Commands
@@ -122,6 +123,17 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
   `discord_info` only seeds `command_ok`). The engine sends charge start/end, cable, manual-end and battery-limit events.
 - `store.py`: SQLModel/SQLite persistence under the data dir (config, events, last command, status history,
   places, position fix, charge sessions, trips).
+- `i18n.py`: server texts in pt and en. Catalogue `{key: {"pt", "en"}}`; `t(key, **params)` reads the global
+  `AppConfig.language` when called (no DB open: pt; `use_language()` overrides per context, used by first-run setup).
+  Every human-readable server text goes through it: HTTP `detail`s, the validation mapper (`validation_detail`,
+  `field.*` labels; `pt_detail` is an alias), tariff/place validation errors, activity lines, decision reasons,
+  Discord messages and the notification catalogue (`NotificationType.label/description/group` are properties).
+  Stored texts (activity, `LastCommand.reason`) keep the language they were written in. Locale settings are global
+  (`AppConfig.language` pt|en, `date_format` dmy|ymd|mdy, `units` metric|imperial, `currency` EUR|GBP|USD; defaults
+  pt/dmy/metric/EUR): helpers `fmt_num/fmt_pct/fmt_kwh/fmt_money/fmt_distance/fmt_date/fmt_time/fmt_duration` (decimal
+  comma for pt; currency symbol only, never converted; miles for display only). `GET /api/auth/state` adds `language`
+  (public), `POST /api/auth/setup` takes optional `language`, `GET/PUT /api/settings` has a partial `locale` object
+  (unknown keys and bad values: 422). Keep pt texts unchanged where tests assert them; add both languages per key.
 - `api/`: FastAPI routers (`auth`, `status`, `automation`, `control`, `setup`, `places`, `history`). `api/__init__`
   builds `app.state.cars` (vin -> `CarRuntime(gateway, engine, poller)`, default first; `app.state.gateway/engine/
   poller` = default car) and resolves the car of a request from the `X-PSACC-VIN` header (missing/unknown: default

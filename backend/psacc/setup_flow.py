@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from psacc import store
 from psacc.gateway import PsaGateway
+from psacc.i18n import t
 from psacc.psa.otp.otp import load_otp, new_otp_session
 from psacc.psa.setup.app_decoder import InitialSetup
 from psacc.psa.setup.headless_oauth import get_oauth_code_headless
@@ -28,7 +29,7 @@ def start_login(app_name: str, email: str, password: str, country: str) -> Login
         _pending = InitialSetup(app_name, email, password, country)
     except Exception as ex:  # message may embed response bodies, keep only the type
         logger.error("InitialSetup failed: %s", type(ex).__name__)
-        return LoginResult(ok=False, error=f"login setup failed ({type(ex).__name__})")
+        return LoginResult(ok=False, error=t("setup.login_setup_failed", error=type(ex).__name__))
     manager = _pending.psacc.manager
     auth_url = manager.generate_redirect_url()
     scheme = manager.redirect_uri.split("://")[0]
@@ -37,7 +38,7 @@ def start_login(app_name: str, email: str, password: str, country: str) -> Login
         finish_login(code)
     except Exception as ex:  # messages may embed page/response bodies or credentials: keep only the type
         logger.warning("headless oauth failed: %s", type(ex).__name__)
-        return LoginResult(ok=False, manual_url=auth_url, error=f"login automático falhou ({type(ex).__name__})")
+        return LoginResult(ok=False, manual_url=auth_url, error=t("setup.headless_failed", error=type(ex).__name__))
     return LoginResult(ok=True)
 
 

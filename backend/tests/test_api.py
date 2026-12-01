@@ -59,13 +59,13 @@ def test_requires_login(client):
     ):
         assert client.get(path).status_code == 401, path
     assert client.post("/api/control/horn").status_code == 401
-    assert client.get("/api/auth/state").json() == {"configured": False, "logged_in": False}
+    assert client.get("/api/auth/state").json() == {"configured": False, "logged_in": False, "language": "pt"}
 
 
 def test_first_run_setup_then_login(client):
     assert client.post("/api/auth/setup", json={"password": "curta"}).status_code == 422
     assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 200
-    assert client.get("/api/auth/state").json() == {"configured": True, "logged_in": True}
+    assert client.get("/api/auth/state").json() == {"configured": True, "logged_in": True, "language": "pt"}
     assert client.post("/api/auth/setup", json={"password": "outra-password"}).status_code == 409
 
     client.post("/api/auth/logout")

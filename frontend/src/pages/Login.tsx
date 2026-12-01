@@ -8,11 +8,14 @@ import CardContent from '@mui/material/CardContent'
 import IconButton from '@mui/material/IconButton'
 import InputAdornment from '@mui/material/InputAdornment'
 import TextField from '@mui/material/TextField'
+import ToggleButton from '@mui/material/ToggleButton'
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
 import Typography from '@mui/material/Typography'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { apiGet, apiSend, type AuthState } from '../api'
+import { useLocale, type Language } from '../i18n'
 
 export default function Login() {
   const navigate = useNavigate()
@@ -22,6 +25,7 @@ export default function Login() {
   const [show, setShow] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const { t, locale, setPreviewLanguage } = useLocale()
 
   if (auth.isPending) return null
   if (auth.data?.logged_in) return <Navigate to="/" replace />
@@ -34,13 +38,13 @@ export default function Login() {
     setBusy(true)
     setError(null)
     try {
-      await apiSend('POST', first ? '/api/auth/setup' : '/api/auth/login', { password })
+      await apiSend('POST', first ? '/api/auth/setup' : '/api/auth/login', first ? { password, language: locale.language } : { password })
       if (first) await apiSend('POST', '/api/auth/login', { password })
       await queryClient.invalidateQueries({ queryKey: ['auth'] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
       navigate('/', { replace: true })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível iniciar sessão')
+      setError(err instanceof Error ? err.message : t('login.failed'))
     } finally {
       setBusy(false)
     }
@@ -52,14 +56,32 @@ export default function Login() {
         <CardContent sx={{ p: { xs: 3, sm: 4 }, '&:last-child': { pb: { xs: 3, sm: 4 } } }}>
           <Box component="form" noValidate onSubmit={submit} aria-labelledby="login-title">
             <Typography id="login-title" variant="h1" component="h1">
-              {first ? 'Defina uma palavra-passe' : 'Entrar'}
+              {first ? t('login.setTitle') : t('login.title')}
             </Typography>
             <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5, mb: 3 }}>
-              {first ? 'Será pedida sempre que abrir a aplicação. Mínimo de 8 caracteres.' : 'Introduza a palavra-passe da aplicação.'}
+              {first ? t('login.setHint') : t('login.hint')}
             </Typography>
+            {first && (
+              <ToggleButtonGroup
+                exclusive
+                fullWidth
+                size="small"
+                value={locale.language}
+                aria-label={t('login.language')}
+                onChange={(_, v: Language | null) => v && setPreviewLanguage(v)}
+                sx={{ mb: 2.5 }}
+              >
+                <ToggleButton value="pt" lang="pt-PT">
+                  Português
+                </ToggleButton>
+                <ToggleButton value="en" lang="en-GB">
+                  English
+                </ToggleButton>
+              </ToggleButtonGroup>
+            )}
             <TextField
               id="password"
-              label="Palavra-passe"
+              label={t('login.password')}
               type={show ? 'text' : 'password'}
               fullWidth
               size="medium"
@@ -71,7 +93,7 @@ export default function Login() {
                 setError(null)
               }}
               error={error != null || tooShort}
-              helperText={tooShort ? `${password.length} de 8 caracteres` : undefined}
+              helperText={tooShort ? t('login.tooShort', { n: password.length }) : undefined}
               slotProps={{
                 htmlInput: {
                   maxLength: 1024,
@@ -82,7 +104,7 @@ export default function Login() {
                     <InputAdornment position="end">
                       <IconButton
                         edge="end"
-                        aria-label={show ? 'Ocultar palavra-passe' : 'Mostrar palavra-passe'}
+                        aria-label={show ? t('login.hide') : t('login.show')}
                         aria-pressed={show}
                         onClick={() => setShow((s) => !s)}
                         onMouseDown={(e) => e.preventDefault()}
@@ -100,7 +122,7 @@ export default function Login() {
               </Alert>
             )}
             <Button type="submit" variant="contained" size="large" fullWidth loading={busy} disabled={!password || tooShort} sx={{ mt: 3 }}>
-              {first ? 'Definir palavra-passe' : 'Entrar'}
+              {first ? t('login.setSubmit') : t('login.title')}
             </Button>
           </Box>
         </CardContent>

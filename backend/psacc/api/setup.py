@@ -4,13 +4,14 @@ import dataclasses
 import logging
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .. import setup_flow, store
+from ..i18n import Currency, DateFormat, Language, Units, t
 from ..notify import NOTIFICATION_KEYS, NOTIFICATION_TYPES, notification_settings
 from ..psa.constants import BRAND
 from ..psa.otp.otp import otp_path
-from . import NO_PSA, selected_vin, start_car
+from . import no_psa, selected_vin, start_car
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ class LoginIn(BaseModel):
     @classmethod
     def _known_app(cls, v: str) -> str:
         if v not in BRAND:
-            raise ValueError("Aplicação desconhecida")
+            raise ValueError(t("setup.unknown_app"))
         return v
 
 
@@ -40,17 +41,32 @@ class OtpIn(BaseModel):
     pin: str
 
 
+class LocaleIn(BaseModel):
+    """Partial: only the keys given change; unknown keys are refused."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    language: Language | None = None
+    date_format: DateFormat | None = None
+    units: Units | None = None
+    currency: Currency | None = None
+
+
+_LOCALE_KEYS = ("language", "date_format", "units", "currency")
+
+
 class SettingsIn(BaseModel):
     discord_webhook: str | None = None  # None keeps the current one, "" removes it
     refresh_min: int | None = Field(None, ge=1, le=60)  # None keeps the current value
     notifications: dict[str, bool] | None = None  # partial: only the types given change
     battery_capacity_kwh: float | None = Field(None, ge=10, le=150)  # None keeps the current value
+    locale: LocaleIn | None = None  # partial
 
     @field_validator("discord_webhook")
     @classmethod
     def _https(cls, v: str | None) -> str | None:
         if v and not v.startswith("https://"):
-            raise ValueError("O webhook do Discord tem de começar por https://")
+            raise ValueError(t("settings.webhook_https"))
         return v
 
     @field_validator("notifications")
@@ -58,7 +74,7 @@ class SettingsIn(BaseModel):
     def _known_types(cls, v: dict[str, bool] | None) -> dict[str, bool] | None:
         unknown = sorted(set(v or ()) - NOTIFICATION_KEYS)
         if unknown:
-            raise ValueError(f"Tipo de notificação desconhecido: {', '.join(unknown)}")
+            raise ValueError(t("settings.unknown_notification", keys=", ".join(unknown)))
         return v
 
 
@@ -78,10 +94,10 @@ def setup_code(body: CodeIn, request: Request) -> dict:
     try:
         setup_flow.finish_login(body.code)
     except RuntimeError:
-        raise HTTPException(409, "Não há nenhum login em curso; recomece o login") from None
+        raise HTTPException(409, t("setup.no_login")) from None
     except Exception as exc:
         logger.warning("finish_login failed: %s", type(exc).__name__)  # message may embed response bodies
-        raise HTTPException(400, f"Não foi possível concluir o login ({type(exc).__name__})") from None
+        raise HTTPException(400, t("setup.login_failed", error=type(exc).__name__)) from None
     start_car(request.app)
     return {"ok": True}
 
@@ -89,12 +105,12 @@ def setup_code(body: CodeIn, request: Request) -> dict:
 @router.post("/setup/sms")
 def setup_sms() -> dict:
     if store.get_psa() is None:
-        raise HTTPException(503, NO_PSA)
+        raise HTTPException(503, no_psa())
     try:
         setup_flow.request_sms()
     except Exception as exc:
         logger.warning("request_sms failed: %s", type(exc).__name__)
-        raise HTTPException(502, f"Não foi possível pedir o SMS ({type(exc).__name__})") from None
+        raise HTTPException(502, t("setup.sms_failed", error=type(exc).__name__)) from None
     return {"ok": True}
 
 
@@ -104,7 +120,7 @@ def setup_otp(body: OtpIn, request: Request) -> dict:
         setup_flow.activate_otp(body.sms_code, body.pin)
     except Exception as exc:
         logger.warning("activate_otp failed: %s", type(exc).__name__)
-        raise HTTPException(400, f"Não foi possível ativar o OTP ({type(exc).__name__})") from None
+        raise HTTPException(400, t("setup.otp_failed", error=type(exc).__name__)) from None
     start_car(request.app)  # new PSAClient: auth flags reset, MQTT restarted with the new OTP
     return {"ok": True}
 
@@ -129,11 +145,12 @@ def _settings(cfg: store.AppConfig, car: store.CarConfig) -> dict:
         "discord_webhook_set": bool(cfg.discord_webhook),
         "notifications": notification_settings(cfg),
         "notification_types": [
-            {"key": t.key, "group": t.group, "label": t.label, "description": t.description}
-            for t in NOTIFICATION_TYPES
+            {"key": n.key, "group": n.group, "label": n.label, "description": n.description}
+            for n in NOTIFICATION_TYPES
         ],
         "refresh_min": cfg.refresh_min,
         "battery_capacity_kwh": car.battery_capacity_kwh,  # the selected car's
+        "locale": {k: getattr(cfg, k) for k in _LOCALE_KEYS},
     }
 
 
@@ -158,6 +175,9 @@ def put_settings(body: SettingsIn, request: Request) -> dict:
         cfg.refresh_min = body.refresh_min
     if body.notifications:
         cfg.notifications = cfg.notifications | body.notifications
+    if body.locale is not None:
+        for key, value in body.locale.model_dump(exclude_none=True).items():
+            setattr(cfg, key, value)
     car = _car_config(request)
     if body.battery_capacity_kwh is not None:
         car.battery_capacity_kwh = body.battery_capacity_kwh
@@ -172,6 +192,6 @@ def put_settings(body: SettingsIn, request: Request) -> dict:
 @router.post("/settings/discord-test")
 def discord_test(request: Request) -> dict:
     if not store.get_config().discord_webhook:
-        return {"ok": False, "message": "Webhook do Discord não definido"}
+        return {"ok": False, "message": t("settings.webhook_not_set")}
     ok = request.app.state.discord.test()
-    return {"ok": ok, "message": "Mensagem de teste enviada" if ok else "Falha ao enviar a mensagem de teste"}
+    return {"ok": ok, "message": t("settings.test_sent" if ok else "settings.test_failed")}

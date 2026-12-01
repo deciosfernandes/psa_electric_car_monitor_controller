@@ -20,6 +20,7 @@ from .. import store
 from ..gateway import CarGateway, CarSnapshot
 from ..history.charges import ChargeDetector, ChargeEvent, ChargeSession
 from ..history.trips import TripDetector
+from ..i18n import current_locale, fmt_duration, fmt_kwh, fmt_money, fmt_pct, t
 from ..places import Place, Where, locate, update_fix
 from ..settings import TZ
 from ..store import LastCommand, Override, WorkEpisode
@@ -59,34 +60,27 @@ def start_timer(delay_s: float, fn: Callable[[], None]) -> Cancellable:
 
 
 def _deferred_label(mode: Mode) -> str:
-    return "diferido desligado" if mode == "charge" else "diferido ligado"
+    return t("engine.deferred_off" if mode == "charge" else "engine.deferred_on")
 
 
-def _verb(mode: Mode) -> str:
-    return "desativar" if mode == "charge" else "ativar"
-
-
-_PLACE_LABEL = {"home": "Casa", "work": "Trabalho"}
-
-
-def _pct(v: float | None) -> str:
-    return "?" if v is None else f"{v:.0f} %"
+def _deferred_what(mode: Mode) -> str:
+    """What a failed deferred-charging command tried to do (completes "Não consegui ...")."""
+    return t("engine.what.deferred_disable" if mode == "charge" else "engine.what.deferred_enable")
 
 
 def _place_label(kind: str, name: str | None) -> str:
-    return _PLACE_LABEL.get(kind) or name or ("outro local" if kind == "other" else "local desconhecido")
-
-
-def _duration(start: datetime, end: datetime | None) -> str:
-    minutes = max(0, int(((end or start) - start).total_seconds() // 60))
-    return f"{minutes // 60}h{minutes % 60:02d}"
+    if kind in ("home", "work"):
+        return t(f"place.{kind}")
+    return name or t("place.other" if kind == "other" else "place.unknown")
 
 
 def _charge_ended_text(s: ChargeSession) -> str:
-    kwh = "? kWh" if s.kwh is None else f"{s.kwh:.1f} kWh".replace(".", ",")
-    cost = "sem preço" if s.cost_eur is None else f"{s.cost_eur:.2f} €".replace(".", ",")
-    duration = ("≥ " if s.partial else "") + _duration(s.started_at, s.ended_at)  # partial: true start unknown
-    return f"🔋 Carga terminada: {kwh} · {cost} · bateria {_pct(s.soc_end)} · {duration}"
+    loc = current_locale()  # one read for every value of this message
+    kwh = fmt_kwh(s.kwh, 1, loc)
+    cost = t("engine.no_price", loc) if s.cost_eur is None else fmt_money(s.cost_eur, 2, loc)
+    minutes = ((s.ended_at or s.started_at) - s.started_at).total_seconds() // 60
+    duration = ("≥ " if s.partial else "") + fmt_duration(minutes, loc)  # partial: true start unknown
+    return t("engine.charge_ended", loc, kwh=kwh, cost=cost, soc=fmt_pct(s.soc_end, 0, loc), duration=duration)
 
 
 def _applied(mode: Mode, car: CarSnapshot) -> bool:
@@ -177,16 +171,16 @@ class Engine:
             try:
                 car = self._snapshot(refresh=False)
                 if car is not None and car.plugged is False:
-                    self.cars.log_activity("info", "Carga manual ignorada: cabo desligado", at=self._clock())
+                    self.cars.log_activity("info", t("engine.manual_ignored_unplugged"), at=self._clock())
                     return
                 if not self.cars.get_car_config().automation_enabled:
                     # no override: nothing would ever end it; just send "charge" once, verified and retried
-                    self.cars.log_activity("info", "Carga manual iniciada (automação desligada)", at=self._clock())
+                    self.cars.log_activity("info", t("engine.manual_started_automation_off"), at=self._clock())
                     self._cancel_round()
-                    self._start_round(Decision("charge", "Carga manual"), self.cars.get_last_command(), manual=True)
+                    self._start_round(Decision("charge", t("reason.manual")), self.cars.get_last_command(), manual=True)
                     return
                 self.cars.set_override(Override(started_at=self._clock(), reason="manual"))
-                self.cars.log_activity("info", "Carga manual iniciada", at=self._clock())
+                self.cars.log_activity("info", t("engine.manual_started"), at=self._clock())
                 if car is not None:
                     self._evaluate(car)
                     return
@@ -203,8 +197,8 @@ class Engine:
                 if self.cars.get_override() is None:
                     return
                 self.cars.set_override(None)
-                self.cars.log_activity("info", "Carga manual cancelada", at=self._clock())
-                self._notify("manual_ended", "⏹ Carga manual terminada (cancelada)")
+                self.cars.log_activity("info", t("engine.manual_cancelled"), at=self._clock())
+                self._notify("manual_ended", t("engine.manual_ended", reason=t("engine.manual_ended.cancelled")))
             except Exception:
                 logger.exception("could not cancel manual charge")
                 return
@@ -261,12 +255,13 @@ class Engine:
         if snap.plugged is None:
             return
         if self._plugged is not None and snap.plugged != self._plugged:  # not on first sight: no transition seen
-            self.cars.log_activity("info", "Cabo ligado" if snap.plugged else "Cabo desligado", at=self._clock())
+            text = t("engine.cable_plugged" if snap.plugged else "engine.cable_unplugged")
+            self.cars.log_activity("info", text, at=self._clock())
             self._replugged = snap.plugged
             if snap.plugged:
-                self._notify("cable_plugged", "🔌 Cabo ligado")
+                self._notify("cable_plugged", t("engine.notify_cable_plugged"))
             else:
-                self._notify("cable_unplugged", "🔌 Cabo desligado")
+                self._notify("cable_unplugged", t("engine.notify_cable_unplugged"))
         self._plugged = snap.plugged
 
     def _record_charging(self, snap: CarSnapshot) -> None:
@@ -284,7 +279,7 @@ class Engine:
         if self._limit_notified or not cfg.battery_limit_enabled or soc is None or soc < cfg.battery_limit:
             return
         self._limit_notified = True
-        self._notify("battery_limit", f"🔋 Limite de {cfg.battery_limit} % atingido: carga parada ({_pct(soc)})")
+        self._notify("battery_limit", t("engine.notify_limit", limit=fmt_pct(cfg.battery_limit), soc=fmt_pct(soc)))
 
     def _notify(self, kind: str, msg: str) -> None:
         """Queue a notification; a failure is logged and never reaches the engine."""
@@ -325,7 +320,7 @@ class Engine:
             s.id = self.cars.save_charge_session(s).id
             if not s.partial:  # a charge already running when first seen was not observed starting
                 where = _place_label(s.place_kind, s.place_name)
-                self._notify("charge_started", f"⚡ Carga iniciada em {where} (bateria {_pct(s.soc_start)})")
+                self._notify("charge_started", t("engine.charge_started", where=where, soc=fmt_pct(s.soc_start)))
         if ev.sample is not None and s.id is not None:
             self.cars.add_charge_sample(s.id, ev.sample.at, ev.sample.soc, ev.sample.rate_kmh)
         if ev.kind != "start" and s.id is not None:
@@ -345,8 +340,8 @@ class Engine:
         override = self.cars.get_override()
         if car.plugged is False and override is not None:
             self.cars.set_override(None)
-            self.cars.log_activity("info", "Carga manual cancelada (cabo desligado)", at=now)
-            self._notify("manual_ended", "⏹ Carga manual terminada (cabo desligado)")
+            self.cars.log_activity("info", t("engine.manual_cancelled_unplugged"), at=now)
+            self._notify("manual_ended", t("engine.manual_ended", reason=t("engine.manual_ended.unplugged")))
             override = None
         where = self._locate(car, now)
         work_charge_sent = self._work_charge_sent(car, where)
@@ -354,8 +349,8 @@ class Engine:
                           self.last_place.name if self.last_place else None)
         if decision.clear_override and override is not None:
             self.cars.set_override(None)
-            reason = decision.reason.removesuffix(" (carga manual terminada)")
-            self._notify("manual_ended", f"⏹ Carga manual terminada ({reason})")
+            reason = decision.reason.removesuffix(t("reason.manual_ended_suffix"))
+            self._notify("manual_ended", t("engine.manual_ended", reason=reason))
         if self._round is not None and self._round.timer is None:
             # a round always has an armed timer between steps; without one it died mid-step
             logger.warning("dropping %s round left without a timer", self._round.mode)
@@ -386,7 +381,7 @@ class Engine:
                 self.cars.set_work_episode(WorkEpisode(charge_sent_at=now))
             self._start_round(decision, last, work=work)
             if work:
-                self.cars.log_activity("info", "Carga no Trabalho iniciada", at=now)
+                self.cars.log_activity("info", t("engine.work_charge_started"), at=now)
 
     def _locate(self, car: CarSnapshot, now: datetime) -> Where:
         """Store the snapshot's position fix if it is new, then locate the car (once per evaluated snapshot)."""
@@ -400,14 +395,14 @@ class Engine:
         if self.last_where != previous:
             if previous is None:  # first evaluation after startup is not a transition...
                 if self.last_where == "unset":  # ...but a missing Casa must be visible in the log (spec §10)
-                    self.cars.log_activity("info", "Automação em pausa: Defina o local Casa", at=now)
+                    self.cars.log_activity("info", t("engine.paused", reason=t("where.unset")), at=now)
             elif self.last_where == "home":
-                self.cars.log_activity("info", "Em Casa — automação ativa", at=now)
+                self.cars.log_activity("info", t("engine.at_home"), at=now)
             elif self.last_where == "work":
-                self.cars.log_activity("info", "No Trabalho — automação de Casa em pausa", at=now)
+                self.cars.log_activity("info", t("engine.at_work"), at=now)
             else:
                 reason = not_home_reason(self.last_where, self.last_place.name if self.last_place else None)
-                self.cars.log_activity("info", f"Automação em pausa: {reason}", at=now)
+                self.cars.log_activity("info", t("engine.paused", reason=reason), at=now)
         return self.last_where
 
     def _work_charge_sent(self, car: CarSnapshot, where: Where) -> bool:
@@ -527,26 +522,23 @@ class Engine:
             logger.warning("%s still failing after %d attempts (already alerted)", r.mode, r.attempts)
             return
         if r.limit is not None:
-            what = f"parar a carga no limite de {r.limit} %"
+            what = t("engine.what.limit", pct=fmt_pct(r.limit))
         elif r.work:
-            what = "iniciar a carga no Trabalho"
+            what = t("engine.what.work")
         else:
-            what = f"{_verb(r.mode)} a carga diferida"
-        message = f"Não consegui {what} após {r.attempts} tentativas ({r.reason})"
+            what = _deferred_what(r.mode)
+        message = t("engine.give_up", what=what, n=r.attempts, reason=r.reason)
         self.cars.log_activity("error", message, at=self._clock())
         r.alerted = True
         self._persist(r, verified=False)
         if r.limit is not None:
-            text = f"⚠️ PSACC: não consegui parar a carga no limite de {r.limit} %."
+            text = t("engine.alert_limit", pct=fmt_pct(r.limit))
         elif r.work:
-            text = "⚠️ PSACC: não consegui iniciar a carga no Trabalho."
+            text = t("engine.alert_work")
         elif r.mode == "charge":
-            text = f"⚠️ PSACC: não consegui iniciar a carga no vazio ({r.reason})."
+            text = t("engine.alert_charge", reason=r.reason)
         else:
-            text = (
-                f"⚠️ PSACC: não consegui {_verb(r.mode)} a carga diferida ({r.reason}). "
-                "O carro pode estar a carregar fora do vazio."
-            )
+            text = t("engine.alert_deferred", what=_deferred_what(r.mode), reason=r.reason)
         self._notify("command_failed", text)
 
     def _persist(self, r: _Round, verified: bool) -> None:
