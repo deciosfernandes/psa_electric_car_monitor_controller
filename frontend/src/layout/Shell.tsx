@@ -13,7 +13,7 @@ import { Suspense, useState } from 'react'
 import { Navigate, Outlet, Link as RouterLink, useLocation } from 'react-router'
 import { apiGet, type AuthState } from '../api'
 import { useStatus } from '../useStatus'
-import { Brand, Sidebar } from './Sidebar'
+import { Sidebar } from './Sidebar'
 
 const DRAWER = 256
 
@@ -46,7 +46,7 @@ function TopBarCar() {
   const { data } = useStatus()
   const soc = data?.car?.soc
   return (
-    <Typography variant="body2" noWrap sx={{ ml: 'auto', minWidth: 0, color: 'text.secondary' }}>
+    <Typography variant="body2" noWrap sx={{ minWidth: 0, color: 'text.secondary' }}>
       {data?.car_name ?? ''}
       {soc != null && (
         <Box component="b" sx={{ color: 'text.primary', ml: 1 }}>
@@ -71,7 +71,6 @@ export function Shell() {
           <IconButton edge="start" aria-label="Abrir menu" onClick={() => setOpen(true)}>
             <MenuIcon />
           </IconButton>
-          <Brand />
           <TopBarCar />
         </Toolbar>
       </AppBar>

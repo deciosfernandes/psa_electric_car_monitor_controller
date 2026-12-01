@@ -1,5 +1,4 @@
 import BarChartOutlined from '@mui/icons-material/BarChartOutlined'
-import Bolt from '@mui/icons-material/Bolt'
 import BoltOutlined from '@mui/icons-material/BoltOutlined'
 import DirectionsCarFilled from '@mui/icons-material/DirectionsCarFilled'
 import Refresh from '@mui/icons-material/Refresh'
@@ -171,15 +170,6 @@ function CarCard() {
       </Stack>
       {toast}
     </Box>
-  )
-}
-
-export function Brand() {
-  return (
-    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', fontWeight: 800 }}>
-      <Bolt sx={{ color: 'primary.main' }} />
-      <Typography sx={{ fontWeight: 800, fontSize: 16 }}>PSACC</Typography>
-    </Stack>
   )
 }
 
