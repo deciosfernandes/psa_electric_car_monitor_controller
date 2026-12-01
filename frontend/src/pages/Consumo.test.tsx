@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Consumo from './Consumo'
 
@@ -14,20 +14,44 @@ afterEach(() => {
 })
 
 const data = {
-  last30: { km: 612, kwh: 92.4, kwh_100km: 15.1 },
-  months: [{ month: '2026-10', km: 500, kwh: 75, kwh_100km: 15 }],
+  start: '2026-11-02', end: '2026-12-01', bucket: 'day', trips: 20, unknown_trips: 1,
+  km: 612, kwh: 92.4, kwh_100km: 15.1, charged_kwh: 100, charged_by_place: { home: 60, work: 40, other: 0 },
+  cost_eur: 9.2, unpriced: 0, eur_100km: 1.5,
+  series: [{ key: '2026-11-30', km: 30, kwh: 4.5, kwh_100km: 15 }],
+}
+
+function setup() {
+  const f = vi.fn(async () => new Response(JSON.stringify(data), { status: 200 }))
+  vi.stubGlobal('fetch', f)
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Consumo />
+    </QueryClientProvider>,
+  )
+  return f
 }
 
 describe('Consumo', () => {
-  it('shows the last-30-days card and the monthly chart', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(data), { status: 200 })))
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <Consumo />
-      </QueryClientProvider>,
-    )
+  it('shows the range stats and the chart', async () => {
+    setup()
     expect(await screen.findByText('15,1')).toBeTruthy()
-    expect(screen.getByText('612 km · 92,4 kWh')).toBeTruthy()
+    expect(screen.getByText('612 km')).toBeTruthy()
+    expect(screen.getByText('Casa 60 % · Trabalho 40 % · Outros 0 %')).toBeTruthy()
     expect(screen.getByText('barras')).toBeTruthy()
+  })
+
+  it('asks the API for the chosen range', async () => {
+    const f = setup()
+    await screen.findByText('15,1')
+    fireEvent.change(screen.getByLabelText('Data inicial'), { target: { value: '2026-01-01' } })
+    fireEvent.change(screen.getByLabelText('Data final'), { target: { value: '2026-03-31' } })
+    await waitFor(() => expect(f.mock.calls.map((c) => (c as unknown[])[0])).toContain('/api/consumption?start=2026-01-01&end=2026-03-31'))
+  })
+
+  it('rejects an inverted range', async () => {
+    setup()
+    await screen.findByText('15,1')
+    fireEvent.change(screen.getByLabelText('Data inicial'), { target: { value: '2099-01-01' } })
+    expect(screen.getByRole('alert').textContent).toContain('anterior à final')
   })
 })

@@ -201,14 +201,26 @@ export interface Trip {
   kwh_100km: number | null
 }
 
-export interface ConsumptionMonth {
-  month: string // YYYY-MM
+export interface ConsumptionPoint {
+  key: string // YYYY-MM-DD (bucket "day") or YYYY-MM (bucket "month")
   km: number
   kwh: number
   kwh_100km: number | null
 }
 
 export interface Consumption {
-  last30: { km: number; kwh: number; kwh_100km: number | null }
-  months: ConsumptionMonth[]
+  start: string
+  end: string
+  bucket: 'day' | 'month'
+  trips: number
+  unknown_trips: number
+  km: number
+  kwh: number // trips with known energy only
+  kwh_100km: number | null
+  charged_kwh: number
+  charged_by_place: { home: number; work: number; other: number }
+  cost_eur: number
+  unpriced: number
+  eur_100km: number | null
+  series: ConsumptionPoint[]
 }

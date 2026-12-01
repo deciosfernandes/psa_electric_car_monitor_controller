@@ -1,4 +1,3 @@
-from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 
 from fastapi import APIRouter, HTTPException, Query
@@ -32,13 +31,21 @@ def _l100(km: float, kwh: float) -> float | None:
     return kwh / km * 100 if km > 0 else None
 
 
+_MONTH = r"^\d{4}-(0[1-9]|1[0-2])$"
+
+
 @router.get("/charges")
-def charges(limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)) -> list:
-    return to_json(store.charge_sessions(limit, offset))  # kwh and cost are frozen when the session ends
+def charges(
+    limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0), month: str | None = Query(None, pattern=_MONTH)
+) -> list:
+    """Newest first; `month` (Azores, YYYY-MM) limits to sessions started in it. kwh and cost are frozen at the end."""
+    if month is None:
+        return to_json(store.charge_sessions(limit, offset))
+    return to_json(store.charge_sessions_between(*_month_bounds(month))[offset : offset + limit])
 
 
 @router.get("/charges/summary")
-def charges_summary(month: str | None = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")) -> dict:
+def charges_summary(month: str | None = Query(None, pattern=_MONTH)) -> dict:
     month = month or _month(datetime.now(UTC))
     rows = store.charge_sessions_between(*_month_bounds(month))
     kwh = sum(c.kwh or 0.0 for c in rows)
@@ -91,27 +98,64 @@ def set_price(session_id: int, body: Price) -> dict:
 
 
 @router.get("/trips")
-def trips(limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)) -> list:
-    return to_json(store.trips(limit, offset))
+def trips(
+    limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0), month: str | None = Query(None, pattern=_MONTH)
+) -> list:
+    """Newest first; `month` (Azores, YYYY-MM) limits to trips that departed in it."""
+    if month is None:
+        return to_json(store.trips(limit, offset))
+    lo, hi = _month_bounds(month)
+    rows = [t for t in store.trips(_ALL) if lo <= t.departed_at.replace(tzinfo=t.departed_at.tzinfo or UTC) < hi]
+    return to_json(rows[offset : offset + limit])
 
 
 @router.get("/consumption")
-def consumption() -> dict:
-    all_trips = store.trips(_ALL)
-    since = datetime.now(UTC) - timedelta(days=30)
-    recent = [t for t in all_trips if t.departed_at.replace(tzinfo=t.departed_at.tzinfo or UTC) >= since]
-    known = [t for t in recent if t.kwh is not None]  # unknown energy must not dilute the average
+def consumption(start: date | None = None, end: date | None = None) -> dict:
+    """Driving and charging over [start, end] (Azores days, inclusive; default the last 30 days).
+
+    Consumption uses only trips with known energy (unknown must not dilute the average). The series is per day for
+    ranges up to 62 days, else per month, with empty buckets filled so the axis is continuous."""
+    end = end or datetime.now(TZ).date()
+    start = start or end - timedelta(days=29)
+    if start > end:
+        raise HTTPException(status_code=422, detail="A data inicial tem de ser anterior à final")
+    lo = datetime.combine(start, time(), TZ).astimezone(UTC)
+    hi = datetime.combine(end + timedelta(days=1), time(), TZ).astimezone(UTC)
+    trips = [t for t in store.trips(_ALL) if lo <= t.departed_at.replace(tzinfo=t.departed_at.tzinfo or UTC) < hi]
+    known = [t for t in trips if t.kwh is not None]
+    km_all = sum(t.km for t in trips)
     km, kwh = sum(t.km for t in known), sum(t.kwh for t in known)
-    by_month: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
-    for t in all_trips:
-        if t.kwh is None:
-            continue
-        acc = by_month[_month(t.departed_at.replace(tzinfo=t.departed_at.tzinfo or UTC))]
+    charges = [c for c in store.charge_sessions_between(lo, hi) if c.kwh is not None]
+    cost = sum(c.cost_eur or 0.0 for c in charges)
+
+    daily = (end - start).days < 62
+    key = (lambda d: d.isoformat()) if daily else (lambda d: d.strftime("%Y-%m"))
+    buckets: dict[str, list[float]] = {}
+    d = start
+    while d <= end:  # every bucket of the range, empty ones included
+        buckets.setdefault(key(d), [0.0, 0.0, 0.0])  # km (all), km (known energy), kWh
+        d += timedelta(days=1)
+    for t in trips:
+        acc = buckets[key(t.departed_at.astimezone(TZ).date())]
         acc[0] += t.km
-        acc[1] += t.kwh
+        if t.kwh is not None:
+            acc[1] += t.km
+            acc[2] += t.kwh
     return {
-        "last30": {"km": km, "kwh": kwh, "kwh_100km": _l100(km, kwh)},
-        "months": [
-            {"month": m, "km": v[0], "kwh": v[1], "kwh_100km": _l100(v[0], v[1])} for m, v in sorted(by_month.items())
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "bucket": "day" if daily else "month",
+        "trips": len(trips),
+        "unknown_trips": len(trips) - len(known),
+        "km": km_all,
+        "kwh": kwh,
+        "kwh_100km": _l100(km, kwh),
+        "charged_kwh": sum(c.kwh for c in charges),
+        "charged_by_place": {k: sum(c.kwh for c in charges if c.place_kind == k) for k in ("home", "work", "other")},
+        "cost_eur": cost,
+        "unpriced": sum(1 for c in charges if c.cost_eur is None),
+        "eur_100km": cost / km_all * 100 if km_all > 0 else None,  # charging cost of the period over its distance
+        "series": [
+            {"key": k, "km": v[0], "kwh": v[2], "kwh_100km": _l100(v[1], v[2])} for k, v in buckets.items()
         ],
     }

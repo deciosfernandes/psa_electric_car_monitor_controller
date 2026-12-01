@@ -19,31 +19,48 @@ const trip = {
   km: 14.2, soc_start: 80, soc_end: 76, kwh: 2, kwh_100km: 14.3,
 }
 
+const consumption = {
+  start: '2026-12-01', end: '2026-12-01', bucket: 'day', trips: 3, unknown_trips: 0, km: 42.6, kwh: 6, kwh_100km: 14.1,
+  charged_kwh: 0, charged_by_place: { home: 0, work: 0, other: 0 }, cost_eur: 0, unpriced: 0, eur_100km: null, series: [],
+}
+
+function setup(trips: unknown[] | ((url: string) => unknown[]), places: unknown[] = []) {
+  const f = vi.fn(async (url: string, init?: RequestInit) => {
+    const body = init?.method === 'POST'
+      ? {}
+      : url.startsWith('/api/consumption')
+        ? consumption
+        : url.startsWith('/api/places')
+          ? places
+          : typeof trips === 'function' ? trips(url) : trips
+    return new Response(JSON.stringify(body), { status: 200 })
+  })
+  vi.stubGlobal('fetch', f)
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Viagens />
+    </QueryClientProvider>,
+  )
+  return f
+}
+
 describe('Viagens', () => {
   it('shows a dash for unknown energy', async () => {
-    const unknown = { ...trip, soc_start: null, soc_end: null, kwh: null, kwh_100km: null }
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify([unknown]), { status: 200 })))
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <Viagens />
-      </QueryClientProvider>,
-    )
+    setup([{ ...trip, soc_start: null, soc_end: null, kwh: null, kwh_100km: null }])
     expect(await screen.findByText('≈ 14,2 km')).toBeTruthy()
-    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(3)
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(2)
   })
 
+  it('shows the month stats', async () => {
+    setup([trip])
+    expect(await screen.findByText('14,1 kWh/100 km')).toBeTruthy()
+    expect(screen.getByText('43 km')).toBeTruthy()
+  })
 
   it('names an unnamed coordinate by creating a place there', async () => {
-    const unnamed = { ...trip, to_name: null }
-    const f = vi.fn(async (url: string, init?: RequestInit) =>
-      new Response(JSON.stringify(init?.method === 'POST' ? {} : url.startsWith('/api/trips') ? [unnamed] : []), { status: 200 }))
-    vi.stubGlobal('fetch', f)
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <Viagens />
-      </QueryClientProvider>,
-    )
+    const f = setup([{ ...trip, to_name: null }])
     fireEvent.click(await screen.findByTitle('Dar nome a este local'))
+    expect(screen.getByText('marcadores 1')).toBeTruthy() // the map shows the point being named
     fireEvent.change(screen.getByLabelText('Nome do local'), { target: { value: 'Praia' } })
     fireEvent.click(screen.getByText('Guardar'))
     await waitFor(() => expect(f.mock.calls.some((c) => c[1]?.method === 'POST')).toBe(true))
@@ -52,42 +69,34 @@ describe('Viagens', () => {
     expect(JSON.parse(post[1]!.body as string)).toMatchObject({ name: 'Praia', kind: 'other', lat: 37.8, lon: -25.5 })
   })
 
-  it('pages 25 trips at a time', async () => {
+  it('pages 25 trips at a time within the month', async () => {
     const many = Array.from({ length: 26 }, (_, i) => ({ ...trip, id: i + 1 }))
-    const f = vi.fn(async (url: string) =>
-      new Response(JSON.stringify(url.startsWith('/api/trips') && url.includes('offset=0') ? many : []), { status: 200 }))
-    vi.stubGlobal('fetch', f)
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <Viagens />
-      </QueryClientProvider>,
-    )
+    const f = setup((url) => (url.includes('offset=0') ? many : []))
     expect((await screen.findAllByText('Lagoa')).length).toBe(25)
     expect((screen.getByText('Anterior') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(screen.getByText('Seguinte'))
     expect(await screen.findByText('Página 2')).toBeTruthy()
-    expect(f.mock.calls.map((c) => c[0])).toContain('/api/trips?limit=26&offset=25')
+    expect(f.mock.calls.map((c) => c[0]).some((u) => /^\/api\/trips\?month=\d{4}-\d{2}&limit=26&offset=25$/.test(u))).toBe(true)
   })
 
-  it('renders trips as approximate and shows both markers on selection', async () => {
-    const places = [
-      { id: 1, name: 'Casa', kind: 'home', lat: 38.6, lon: -28.0, radius_m: 150, price_eur_kwh: null },
-      { id: 2, name: 'Ginásio', kind: 'other', lat: 38.7, lon: -28.1, radius_m: 150, price_eur_kwh: 0.2 },
-    ]
-    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
-      new Response(JSON.stringify(url.startsWith('/api/places') ? places : [trip]), { status: 200 })))
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <Viagens />
-      </QueryClientProvider>,
-    )
+  it('goes to the previous month', async () => {
+    const f = setup([trip])
+    await screen.findByText('Lagoa')
+    fireEvent.click(screen.getByLabelText('Mês anterior'))
+    await waitFor(() => expect(f.mock.calls.filter((c) => c[0].startsWith('/api/trips?month=')).map((c) => c[0].slice(17, 24)).length).toBeGreaterThan(1))
+    expect(screen.getByText('Mês atual')).toBeTruthy()
+  })
+
+  it('expands a trip to show its map and details', async () => {
+    setup([trip])
     expect(await screen.findByText('Lagoa')).toBeTruthy()
-    expect(screen.getByText('≈ 14,2 km')).toBeTruthy()
-    expect(screen.getByText('4 %')).toBeTruthy()
     expect(screen.getByText('14,3')).toBeTruthy()
     expect(screen.getByText(/aproximadas/)).toBeTruthy()
-    expect(await screen.findByText('marcadores 1')).toBeTruthy() // Casa only, not the "other" place
+    expect(screen.queryByText(/marcadores/)).toBeNull()
     fireEvent.click(screen.getByText('Lagoa').closest('tr')!)
     expect(screen.getByText('marcadores 2')).toBeTruthy()
+    expect(screen.getByText('Duração')).toBeTruthy()
+    fireEvent.click(screen.getByText('Lagoa').closest('tr')!)
+    expect(screen.queryByText(/marcadores/)).toBeNull() // second click collapses
   })
 })

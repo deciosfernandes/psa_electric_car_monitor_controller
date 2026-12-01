@@ -110,7 +110,8 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
   places, position fix, charge sessions, trips).
 - `api/`: FastAPI routers (`auth`, `status`, `automation`, `control`, `setup`, `places`, `history`); `/api/status`
   adds `where`, `place_name`, `mileage_km`, `position_age_min` and reports `mqtt_connected` and `psa_connected`
-  (gateway auth OK). `/api/places` (+ `from-car`), `/api/charges`, `/api/trips`, `/api/consumption`,
+  (gateway auth OK). `/api/places` (+ `from-car`), `/api/charges` and `/api/trips` (`limit`/`offset`, optional Azores `month=YYYY-MM`),
+  `/api/consumption?start&end` (Azores days, default last 30; totals, charging/cost, day or month series),
   `/api/battery-health` (daily series; `car.battery_health` in status). `main.py` builds the app
   (`create_app`, lazy `psacc.main:app`), serves the SPA, and enforces CSRF: mutating `/api` requests need the
   `X-PSACC` header. `auth.py`: single password, signed session cookie carrying a session epoch; changing the

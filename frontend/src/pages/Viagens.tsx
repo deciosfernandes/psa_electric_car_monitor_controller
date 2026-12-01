@@ -1,10 +1,13 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
-import { apiGet, apiSend, type Place, type Trip } from '../api'
+import { Fragment, useState } from 'react'
+import { apiGet, apiSend, type Consumption, type Place, type Trip } from '../api'
 import { MiniMap, type LatLon } from '../components/MiniMap'
-import { PAGE_SIZE, Pager, pageQuery } from '../components/Pager'
+import { MonthNav } from '../components/MonthNav'
+import { Pager } from '../components/Pager'
+import { PAGE_SIZE, pageQuery } from '../lib/paging'
 import { PlaceBadge } from '../components/PlaceBadge'
-import { fmtDate, fmtHour, fmtNum } from '../format'
+import { fmtDate, fmtHour, fmtKm, fmtNum } from '../format'
+import { azoresDay, azoresMonth, monthLabel, shiftDay, shiftMonth } from '../lib/period'
 
 const point = (lat: number | null, lon: number | null): LatLon[] => (lat != null && lon != null ? [{ lat, lon }] : [])
 
@@ -56,11 +59,50 @@ function NamePlace({ at, places, onDone }: { at: LatLon; places: Place[]; onDone
   )
 }
 
+const unnamed = (kind: string, name: string | null, lat: number | null) => kind === 'other' && !name && lat != null
+
+const duration = (a: string, b: string) => {
+  const min = Math.round((new Date(b).getTime() - new Date(a).getTime()) / 60000)
+  return min >= 60 ? `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}` : `${min} min`
+}
+
+function MonthStats({ month, today }: { month: string; today: string }) {
+  const last = shiftDay(`${shiftMonth(month, 1)}-01`, -1)
+  const end = last < today ? last : today
+  const q = useQuery({
+    queryKey: ['consumption', `${month}-01`, end],
+    queryFn: () => apiGet<Consumption>(`/api/consumption?start=${month}-01&end=${end}`),
+    placeholderData: keepPreviousData,
+  })
+  const d = q.data
+  if (!d) return null
+  const items = [
+    ['Viagens', String(d.trips)],
+    ['Distância', fmtKm(d.km)],
+    ['Energia', `${fmtNum(d.kwh)} kWh`],
+    ['Consumo médio', d.kwh_100km != null ? `${fmtNum(d.kwh_100km)} kWh/100 km` : '—'],
+  ]
+  return (
+    <div className="mb-[14px] grid grid-cols-2 gap-[14px] lg:grid-cols-4">
+      {items.map(([label, value]) => (
+        <div key={label} className="card">
+          <div className="label">{label}</div>
+          <div className="mt-1 text-xl font-bold">{value}</div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export default function Viagens() {
+  const [now] = useState(() => new Date())
+  const today = azoresDay(now)
+  const current = azoresMonth(now)
+  const [month, setMonth] = useState(current)
   const [page, setPage] = useState(0)
   const list = useQuery({
-    queryKey: ['trips', page],
-    queryFn: () => apiGet<Trip[]>(`/api/trips?${pageQuery(page)}`),
+    queryKey: ['trips', month, page],
+    queryFn: () => apiGet<Trip[]>(`/api/trips?month=${month}&${pageQuery(page)}`),
     placeholderData: keepPreviousData,
   })
   const places = useQuery({ queryKey: ['places'], queryFn: () => apiGet<Place[]>('/api/places') })
@@ -69,69 +111,128 @@ export default function Viagens() {
   if (list.isError) return <div className="card text-danger-ink">Não foi possível obter as viagens.</div>
   const rows = (list.data ?? []).slice(0, PAGE_SIZE)
   const hasNext = (list.data?.length ?? 0) > PAGE_SIZE
-  const trip = rows.find((t) => t.id === selected)
-  // No trip selected: frame Casa/Trabalho instead of the map's fixed default.
-  const markers = naming
-    ? [naming]
-    : trip
-      ? [...point(trip.from_lat, trip.from_lon), ...point(trip.to_lat, trip.to_lon)]
-      : (places.data ?? []).filter((p) => p.kind !== 'other')
-  const nameAt = (lat: number | null, lon: number | null) => (lat != null && lon != null ? () => setNaming({ lat, lon }) : undefined)
+  const changeMonth = (m: string) => {
+    setMonth(m)
+    setPage(0)
+    setSelected(null)
+    setNaming(null)
+  }
+  const toggle = (id: number) => {
+    setNaming(null)
+    setSelected((s) => (s === id ? null : id))
+  }
+  // Clicking an unnamed coordinate opens its trip with the naming form.
+  const nameAt = (id: number, lat: number | null, lon: number | null) =>
+    lat != null && lon != null
+      ? () => {
+          setSelected(id)
+          setNaming({ lat, lon })
+        }
+      : undefined
 
   return (
     <section>
-      <h1 className="mb-1 text-xl font-bold">Viagens</h1>
-      <div className="mb-4 text-xs text-muted">Horas e distâncias aproximadas (≈): deduzidas das leituras periódicas do carro.</div>
-      <div className="grid gap-[14px] lg:grid-cols-[2fr_1fr]">
-        <div className="card overflow-x-auto">
-          <table className="w-full text-left text-[13px]">
-            <thead className="text-xs text-muted">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-bold">Viagens</h1>
+        <MonthNav month={month} current={current} onChange={changeMonth} />
+      </div>
+      <MonthStats month={month} today={today} />
+      <div className="card overflow-x-auto">
+        <table className="w-full text-left text-[13px]">
+          <thead className="text-xs text-muted">
+            <tr>
+              <th className="py-1 pr-3">Data</th>
+              <th className="pr-3">Percurso</th>
+              <th className="pr-3">Distância</th>
+              <th className="pr-3">Bateria</th>
+              <th>kWh/100 km</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((t) => {
+              const open = selected === t.id
+              const markers = open && naming ? [naming] : [...point(t.from_lat, t.from_lon), ...point(t.to_lat, t.to_lon)]
+              return (
+                <Fragment key={t.id}>
+                  <tr
+                    className={`cursor-pointer border-t border-line hover:bg-line/60 ${open ? 'bg-line' : ''}`}
+                    tabIndex={0}
+                    aria-expanded={open}
+                    onClick={() => toggle(t.id)}
+                    onKeyDown={(e) => {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault()
+                        toggle(t.id)
+                      }
+                    }}
+                  >
+                    <td className="py-2 pr-3">
+                      <div>{fmtDate(t.departed_at)}</div>
+                      <div className="text-xs text-muted">
+                        ≈ {fmtHour(t.departed_at)} · {duration(t.departed_at, t.arrived_at)}
+                      </div>
+                    </td>
+                    <td className="pr-3">
+                      <PlaceBadge kind={t.from_kind} name={t.from_name} lat={t.from_lat} lon={t.from_lon} onName={nameAt(t.id, t.from_lat, t.from_lon)} />
+                      <span className="mx-1 text-muted">→</span>
+                      <PlaceBadge kind={t.to_kind} name={t.to_name} lat={t.to_lat} lon={t.to_lon} onName={nameAt(t.id, t.to_lat, t.to_lon)} />
+                    </td>
+                    <td className="pr-3">≈ {fmtNum(t.km)} km</td>
+                    <td className="pr-3">
+                      {t.soc_start != null && t.soc_end != null ? (
+                        <>
+                          {Math.round(t.soc_start)} % → {Math.round(t.soc_end)} %
+                          <span className="ml-1 text-xs text-muted">
+                            (−{Math.round(t.soc_start - t.soc_end)} %{t.kwh != null && `, ${fmtNum(t.kwh)} kWh`})
+                          </span>
+                        </>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td>{t.kwh_100km != null ? fmtNum(t.kwh_100km) : '—'}</td>
+                  </tr>
+                  {open && (
+                    <tr className="bg-line/30">
+                      <td colSpan={5} className="px-2 pb-3 pt-2">
+                        <div className="grid gap-3 md:grid-cols-[2fr_1fr]">
+                          {markers.length > 0 ? <MiniMap markers={markers} /> : <div className="text-xs text-muted">Sem posição registada para esta viagem.</div>}
+                          {naming ? (
+                            <NamePlace key={`${naming.lat},${naming.lon}`} at={naming} places={places.data ?? []} onDone={() => setNaming(null)} />
+                          ) : (
+                            <dl className="grid grid-cols-[auto_1fr] content-start gap-x-3 gap-y-1 text-[13px]">
+                              <dt className="text-muted">Partida</dt>
+                              <dd>≈ {fmtHour(t.departed_at)}</dd>
+                              <dt className="text-muted">Chegada</dt>
+                              <dd>≈ {fmtHour(t.arrived_at)}</dd>
+                              <dt className="text-muted">Duração</dt>
+                              <dd>{duration(t.departed_at, t.arrived_at)}</dd>
+                              <dt className="text-muted">Energia</dt>
+                              <dd>{t.kwh != null ? `${fmtNum(t.kwh)} kWh` : '—'}</dd>
+                              {(unnamed(t.from_kind, t.from_name, t.from_lat) || unnamed(t.to_kind, t.to_name, t.to_lat)) && (
+                                <dd className="col-span-2 mt-2 text-xs text-muted">Clique numa coordenada sublinhada para lhe dar nome.</dd>
+                              )}
+                            </dl>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              )
+            })}
+            {rows.length === 0 && (
               <tr>
-                <th className="py-1 pr-3">Data</th>
-                <th className="pr-3">Partida → Chegada</th>
-                <th className="pr-3">Distância</th>
-                <th className="pr-3">% gasto</th>
-                <th className="pr-3">kWh</th>
-                <th>kWh/100 km</th>
+                <td colSpan={5} className="py-3 text-muted">
+                  {list.isPending ? 'A carregar…' : `Sem viagens em ${monthLabel(month)}.`}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {rows.map((t) => (
-                <tr key={t.id} className={`cursor-pointer border-t border-line ${selected === t.id ? 'bg-line' : ''}`} onClick={() => setSelected(t.id)}>
-                  <td className="py-2 pr-3">
-                    {fmtDate(t.departed_at)} ≈{fmtHour(t.departed_at)}
-                  </td>
-                  <td className="pr-3">
-                    <PlaceBadge kind={t.from_kind} name={t.from_name} lat={t.from_lat} lon={t.from_lon} onName={nameAt(t.from_lat, t.from_lon)} /> →{' '}
-                    <PlaceBadge kind={t.to_kind} name={t.to_name} lat={t.to_lat} lon={t.to_lon} onName={nameAt(t.to_lat, t.to_lon)} />
-                  </td>
-                  <td className="pr-3">≈ {fmtNum(t.km)} km</td>
-                  <td className="pr-3">{t.soc_start != null && t.soc_end != null ? `${Math.round(t.soc_start - t.soc_end)} %` : '—'}</td>
-                  <td className="pr-3">{t.kwh != null ? fmtNum(t.kwh) : '—'}</td>
-                  <td>{t.kwh_100km != null ? fmtNum(t.kwh_100km) : '—'}</td>
-                </tr>
-              ))}
-              {rows.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="py-3 text-muted">
-                    Ainda sem viagens registadas.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-          <Pager page={page} hasNext={hasNext} onPage={setPage} />
-        </div>
-        <div className="card">
-          <div className="label">Mapa (partida/chegada)</div>
-          <div className="mt-2">
-            <MiniMap markers={markers} />
-          </div>
-          {naming ? (
-            <NamePlace key={`${naming.lat},${naming.lon}`} at={naming} places={places.data ?? []} onDone={() => setNaming(null)} />
-          ) : (
-            !trip && <div className="mt-2 text-xs text-muted">Clique numa viagem para ver a partida e a chegada; clique numa coordenada para lhe dar nome.</div>
-          )}
+            )}
+          </tbody>
+        </table>
+        <Pager page={page} hasNext={hasNext} onPage={setPage} />
+        <div className="mt-3 text-xs text-muted">
+          Horas e distâncias aproximadas (≈): deduzidas das leituras periódicas do carro. Clique numa viagem para ver o mapa.
         </div>
       </div>
     </section>

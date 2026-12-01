@@ -1,8 +1,3 @@
-export const PAGE_SIZE = 25
-
-/** Query string for page `page`; asks one extra row so `hasNext` needs no count endpoint. */
-export const pageQuery = (page: number) => `limit=${PAGE_SIZE + 1}&offset=${page * PAGE_SIZE}`
-
 /** Previous/next buttons; hidden when everything fits on one page. */
 export function Pager({ page, hasNext, onPage }: { page: number; hasNext: boolean; onPage: (p: number) => void }) {
   if (page === 0 && !hasNext) return null

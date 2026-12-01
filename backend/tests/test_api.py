@@ -536,8 +536,9 @@ def test_consumption_ignores_trips_with_unknown_energy(logged):
             Trip(departed_at=now - timedelta(hours=2), arrived_at=now - timedelta(hours=1), from_kind="home",
                  to_kind="work", km=km, kwh=kwh, kwh_100km=None if kwh is None else kwh / km * 100)
         )
-    c = logged.get("/api/consumption").json()["last30"]
-    assert c["km"] == 10.0 and c["kwh"] == 2.0 and c["kwh_100km"] == pytest.approx(20.0)
+    c = logged.get("/api/consumption").json()
+    assert c["km"] == 60.0 and c["kwh"] == 2.0 and c["kwh_100km"] == pytest.approx(20.0)  # avg from known only
+    assert c["trips"] == 2 and c["unknown_trips"] == 1
     assert sorted(t["kwh"] is None for t in logged.get("/api/trips").json()) == [False, True]
 
 
@@ -648,6 +649,15 @@ def test_recalculate_reprices_sessions_since_a_date(logged):
     assert logged.post("/api/charges/recalculate", json={"since": future}).status_code == 422
 
 
+def test_charges_filtered_by_azores_month(logged):
+    _seed_history()
+    oct_ = logged.get("/api/charges", params={"month": "2026-10"}).json()
+    nov = logged.get("/api/charges", params={"month": "2026-11"}).json()
+    assert len(oct_) == 2 and len(nov) == 1  # 01:00 UTC 1 Nov = 00:00 Azores, November
+    assert len(logged.get("/api/charges", params={"month": "2026-10", "limit": 1, "offset": 1}).json()) == 1
+    assert logged.get("/api/charges", params={"month": "2026-13"}).status_code == 422
+
+
 def test_charges_summary_month_uses_azores_time(logged):
     store.save_tariff(store.get_tariff().model_copy(update={"prices": []}))  # the home session stays unpriced
     _seed_history()
@@ -669,12 +679,26 @@ def test_trips_list(logged):
     assert logged.get("/api/trips", params={"limit": 5, "offset": 1}).json()[0]["km"] == 50.0
 
 
+def test_trips_filtered_by_month(logged):
+    _seed_history()
+    total = len(logged.get("/api/trips").json())
+    by_month = [logged.get("/api/trips", params={"month": f"2026-{m:02d}"}).json() for m in range(1, 13)]
+    assert sum(len(rows) for rows in by_month) == total  # every seeded trip is in exactly one 2026 month
+    assert logged.get("/api/trips", params={"month": "26-1"}).status_code == 422
+
+
 def test_consumption(logged):
     _seed_history()
-    d = logged.get("/api/consumption").json()
-    assert d["last30"] == {"km": 100.0, "kwh": 15.0, "kwh_100km": 15.0}
-    assert sum(m["km"] for m in d["months"]) == 150.0
-    assert all(set(m) == {"month", "km", "kwh", "kwh_100km"} for m in d["months"])
+    d = logged.get("/api/consumption").json()  # default: last 30 days, per day
+    assert (d["km"], d["kwh"], d["kwh_100km"]) == (100.0, 15.0, 15.0)
+    assert d["bucket"] == "day" and len(d["series"]) == 30
+    assert sum(s["km"] for s in d["series"]) == 100.0
+    year = logged.get("/api/consumption", params={"start": "2026-01-01", "end": "2026-12-31"}).json()
+    assert year["bucket"] == "month" and len(year["series"]) == 12
+    assert year["charged_kwh"] > 0 and year["charged_by_place"]["work"] > 0
+    assert year["eur_100km"] == pytest.approx(year["cost_eur"] / year["km"] * 100)
+    bad = logged.get("/api/consumption", params={"start": "2026-02-01", "end": "2026-01-01"})
+    assert bad.status_code == 422
 
 
 # ---- frozen charge history ---------------------------------------------------------------------------------
