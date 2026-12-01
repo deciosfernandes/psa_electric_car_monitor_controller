@@ -187,9 +187,6 @@ export function Brand() {
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', p: 1.5 }}>
-      <Box sx={{ px: 1.5, pt: 0.5, pb: 2 }}>
-        <Brand />
-      </Box>
       <CarCard />
       <List component="nav" aria-label="Principal" dense disablePadding>
         {NAV.map(({ to, label, icon }) => (
