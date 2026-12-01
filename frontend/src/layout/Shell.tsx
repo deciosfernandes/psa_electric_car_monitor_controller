@@ -83,7 +83,7 @@ export function Shell() {
           <Sidebar />
         </Drawer>
       </Box>
-      <Box component="main" sx={{ flexGrow: 1, minWidth: 0, p: { xs: 2, md: 3 }, maxWidth: 1600 }}>
+      <Box component="main" sx={{ flexGrow: 1, minWidth: 0, p: { xs: 2, md: 3 }, maxWidth: 1600, mx: 'auto' }}>
         <Toolbar sx={{ display: { md: 'none' } }} />
         <FakeBanner />
         <NoCarNotice />

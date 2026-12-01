@@ -205,7 +205,7 @@ function TariffSaveBar({ t }: { t: TariffDraft }) {
       variant="outlined"
       role="region"
       aria-label="Guardar tarifário"
-      sx={{ position: t.dirty ? 'sticky' : 'static', bottom: { xs: 8, md: 16 }, zIndex: 2, p: 1.5, mt: 2, borderRadius: 3, borderColor: t.dirty ? 'warning.main' : 'divider', boxShadow: t.dirty ? 6 : 0 }}
+      sx={{ position: t.dirty ? 'sticky' : 'static', bottom: { xs: 8, md: 16 }, zIndex: 2, p: 1.5, mt: 2, borderRadius: 2, borderColor: t.dirty ? 'warning.main' : 'divider', boxShadow: t.dirty ? 6 : 0 }}
     >
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { xs: 'stretch', sm: 'center' }, justifyContent: 'space-between' }}>
         <Box>{t.dirty ? <Dirty /> : t.justSaved && !t.error && <Saved />}</Box>

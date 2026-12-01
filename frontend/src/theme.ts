@@ -30,7 +30,7 @@ export const theme = createTheme({
       },
     },
   },
-  shape: { borderRadius: 14 },
+  shape: { borderRadius: 6 }, // sx borderRadius N = N x 6 px
   typography: {
     fontFamily: 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif',
     fontSize: 14,
@@ -47,7 +47,7 @@ export const theme = createTheme({
     },
     MuiCard: {
       defaultProps: { variant: 'outlined' },
-      styleOverrides: { root: { borderRadius: 18 } },
+      styleOverrides: { root: { borderRadius: 16 } },
     },
     MuiCardContent: {
       styleOverrides: { root: { padding: 18, '&:last-child': { paddingBottom: 18 } } },
@@ -69,6 +69,8 @@ export const theme = createTheme({
       styleOverrides: { root: { fontWeight: 600 } },
     },
     MuiTextField: { defaultProps: { size: 'small' } },
+    MuiOutlinedInput: { styleOverrides: { root: { borderRadius: 10 } } },
+    MuiToggleButtonGroup: { styleOverrides: { root: { borderRadius: 10 } } },
     MuiSelect: { defaultProps: { size: 'small' } },
   },
 })

@@ -200,7 +200,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             end={to === '/'}
             onClick={onNavigate}
             sx={{
-              borderRadius: 2.5,
+              borderRadius: 2,
               mb: 0.25,
               color: 'text.secondary',
               '&.active': { bgcolor: 'action.selected', color: 'text.primary', fontWeight: 600 },

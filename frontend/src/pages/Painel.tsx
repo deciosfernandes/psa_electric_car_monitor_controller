@@ -3,25 +3,51 @@ import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Chip from '@mui/material/Chip'
 import Stack from '@mui/material/Stack'
+import Link from '@mui/material/Link'
 import Typography from '@mui/material/Typography'
+import { Link as RouterLink } from 'react-router'
 import BatteryStdIcon from '@mui/icons-material/BatteryStd'
 import BoltIcon from '@mui/icons-material/Bolt'
 import { lazy, Suspense, type ReactNode } from 'react'
-import { apiGet, type Activity, type BatterySample, type Tariff } from '../api'
+import { apiGet, type Activity, type BatterySample, type Consumption, type Tariff } from '../api'
 import { ActivityList } from '../components/ActivityList'
 import { AutomationCard, BatteryBar, CableCard, HealthCard, HomeBanner, MileageCard } from '../components/PainelCards'
 import { QuickActions } from '../components/QuickActions'
 import { StatusPill } from '../components/StatusPill'
 import { TariffStrip } from '../components/TariffStrip'
-import { CardGrid, Hint, PageHeader, Section } from '../components/ui'
+import { CardGrid, Hint, PageHeader, Section, StatCard } from '../components/ui'
 import { useControl } from '../components/useControl'
-import { fmtKm } from '../format'
+import { fmtEur, fmtKm } from '../format'
 import { pillState } from '../lib/pill'
 import { useStatus } from '../useStatus'
 
 const BatteryChart = lazy(() => import('../components/BatteryChart').then((m) => ({ default: m.BatteryChart })))
 
 const REFRESH = 30_000
+
+/** Charging cost of the last 30 days (default range of /api/consumption), with €/100 km; links to Consumo. */
+function CostCard() {
+  const q = useQuery({ queryKey: ['consumption', 'last30'], queryFn: () => apiGet<Consumption>('/api/consumption') })
+  const d = q.data
+  const approx = d && d.unpriced > 0 ? '≈ ' : ''
+  return (
+    <StatCard
+      label="Custo · 30 dias"
+      value={d ? `${approx}${fmtEur(d.cost_eur)}` : '—'}
+      note={
+        d && (
+          <>
+            {d.eur_100km != null ? `${approx}${fmtEur(d.eur_100km)}/100 km` : 'Sem viagens'} · {fmtKm(d.km)} ·{' '}
+            <Link component={RouterLink} to="/consumo" underline="hover">
+              ver consumo
+            </Link>
+          </>
+        )
+      }
+    />
+  )
+}
+
 export default function Painel() {
   const { data: status, isError } = useStatus()
   const tariff = useQuery({ queryKey: ['tariff'], queryFn: () => apiGet<Tariff>('/api/tariff') })
@@ -79,7 +105,8 @@ export default function Painel() {
         <AutomationCard status={status} tariff={tariff.data} run={run} pending={pending} />
       </Box>
 
-      <CardGrid cols={3}>
+      <CardGrid cols={4}>
+        <CostCard />
         <CableCard status={status} />
         <MileageCard status={status} />
         <HealthCard status={status} />

@@ -72,7 +72,7 @@ export function PlacesEditor() {
       <Hint sx={{ mb: 1.5 }}>A automação tarifária aplica-se em Casa; o preço por kWh só se define para locais do tipo Outro.</Hint>
       {places.isError && <Hint sx={{ color: 'error.main' }}>Não foi possível obter os locais.</Hint>}
       {list.length > 0 && (
-        <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, border: 1, borderColor: 'divider', borderRadius: 2.5 }}>
+        <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, border: 1, borderColor: 'divider', borderRadius: 2 }}>
           {list.map((p, i) => (
             <Fragment key={p.id}>
               {i > 0 && <Divider component="li" aria-hidden="true" />}
@@ -176,7 +176,7 @@ export function PlacesEditor() {
               )}
             </Stack>
             <Box sx={{ minWidth: 0 }}>
-              <Box sx={{ width: '100%', borderRadius: 2.5, overflow: 'hidden' }}>
+              <Box sx={{ width: '100%', borderRadius: 2, overflow: 'hidden' }}>
                 <MiniMap markers={[{ lat: draft.lat, lon: draft.lon }]} radiusM={draft.radius_m} onPick={(lat, lon) => set({ lat, lon })} />
               </Box>
               <Hint sx={{ mt: 1, fontSize: 12 }}>
