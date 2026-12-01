@@ -10,7 +10,8 @@ costs the 12 V battery and is rate-limited by PSA. A wakeup happens only while t
 state is unknown, and then only when the poll is a follow-up ``FOLLOW_UP_DELAY`` after a planned event (catches
 the car self-starting on its own program), the cable was just plugged in, a planned event happened in the last
 ``WAKE_AFTER_EVENT``, a command verification is pending, or the snapshot (and the last wakeup) is older than
-``STALE_AFTER``. A wakeup only makes PSA's REST state fresh some seconds later, so it waits ``settle_s``
+``STALE_AFTER`` (``CHARGING_STALE_AFTER`` while charging below the battery limit, every poll near it).
+A wakeup only makes PSA's REST state fresh some seconds later, so it waits ``settle_s``
 (interruptible) and fetches again before feeding the engine.
 """
 
@@ -38,6 +39,8 @@ SETTLE_S = 20  # wait after a wakeup before re-fetching the REST state
 WAKE_AFTER_EVENT = timedelta(minutes=15)
 FOLLOW_UP_DELAY = timedelta(minutes=3)  # one extra wakeup this long after each planned event
 STALE_AFTER = timedelta(minutes=60)
+CHARGING_STALE_AFTER = timedelta(minutes=15)  # charging below the battery limit
+NEAR_LIMIT_PCT = 8  # within this many % of the limit while charging: wake on every poll (a 15 min read gains ~6 %)
 MAX_SLEEP_S = 60  # re-plan at least this often (config/tariff changes, clock jumps)
 ERROR_BACKOFF_S = 5
 AUTH_ERRORS = (RemoteException, OAuthError)
@@ -162,8 +165,22 @@ class Poller:
             return True
         if any(ev.at <= now < ev.at + WAKE_AFTER_EVENT for ev in self._events(now)):
             return True
-        snapshot_stale = latest is None or now - rest_at >= STALE_AFTER
-        return snapshot_stale and (self._last_wakeup is None or now - self._last_wakeup >= STALE_AFTER)
+        stale_after = self._stale_after(latest)
+        snapshot_stale = latest is None or now - rest_at >= stale_after
+        return snapshot_stale and (self._last_wakeup is None or now - self._last_wakeup >= stale_after)
+
+    @staticmethod
+    def _stale_after(latest: CarSnapshot | None) -> timedelta:
+        """Charging below an enabled battery limit: read the car often enough to catch the limit (an hourly read
+        jumps ~16-24 % at 7-11 kW), every poll once close to it. Otherwise hourly."""
+        cfg = store.get_config()
+        if latest is None or latest.charging is not True or latest.soc is None or not cfg.battery_limit_enabled:
+            return STALE_AFTER
+        if latest.soc >= cfg.battery_limit:
+            return STALE_AFTER  # the engine is already enforcing it (its verification wakes the car)
+        if latest.soc >= cfg.battery_limit - NEAR_LIMIT_PCT:
+            return timedelta(0)
+        return CHARGING_STALE_AFTER
 
     def _refresh_due(self, now: datetime) -> bool:
         if self._last_refresh is None:

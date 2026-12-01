@@ -298,6 +298,38 @@ def test_no_wakeup_when_idle_and_fresh_then_hourly():
     assert gateway.refreshes[-2:] == [True, False]
 
 
+def _wakes_over(poller, gateway, clock, minutes: int) -> int:
+    """Number of wakeups over the next `minutes` (polls every 5 min); the car's state never refreshes."""
+    before = gateway.refreshes.count(True)
+    for _ in range(minutes // 5):
+        clock.advance(minutes=5)
+        poller.run_once()
+    return gateway.refreshes.count(True) - before
+
+
+def test_charging_below_limit_wakes_every_15_min_and_every_poll_near_it():
+    """Work 30/11/2026: hourly reads jumped 79 % -> 88 % and the limit was never seen while charging."""
+    clock = Clock(THU_1200)
+    poller, gateway, *_ = make(clock)
+    at_clock(gateway, clock, soc=60.0, charging=True, charge_status="InProgress")
+    poller.run_once()  # 12h00 startup wake
+    assert _wakes_over(poller, gateway, clock, 60) == 4  # every 15 min, far below the 80 % limit
+    gateway.snap = dataclasses.replace(gateway.snap, soc=74.0)  # within 8 % of the limit
+    # every 5 min poll, from the first one that has read 74 % (the poller decides on its last read snapshot)
+    assert _wakes_over(poller, gateway, clock, 30) == 5
+
+
+@pytest.mark.parametrize("soc, limit_on", [(80.0, True), (75.0, False)])
+def test_charging_wakeups_only_with_limit_on_and_below_it(soc, limit_on):
+    """At the limit the engine's own verification takes over; with the limit off there is nothing to enforce."""
+    store.save_config(store.get_config().model_copy(update={"battery_limit_enabled": limit_on}))
+    clock = Clock(THU_1200)
+    poller, gateway, *_ = make(clock)
+    at_clock(gateway, clock, soc=soc, charging=True, charge_status="InProgress")
+    poller.run_once()
+    assert _wakes_over(poller, gateway, clock, 55) == 0  # hourly only
+
+
 def test_wakeup_while_verification_pending():
     clock = Clock(THU_1200)
     poller, gateway, engine, _ = make(clock)
