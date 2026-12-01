@@ -216,16 +216,13 @@ def test_car_messages_are_prefixed_with_the_car_name(client):
     sent = []
 
     class Rec:
-        def alert(self, msg):
-            sent.append(msg)
-
-        def info(self, msg):
-            sent.append(msg)
+        def send(self, kind, msg):
+            sent.append((kind, msg))
 
     notifier = client.app.state.cars["VINB"].engine.notifier
     assert isinstance(notifier, CarNotifier)
-    CarNotifier(Rec(), "Peugeot e-2008: ").info("Carga iniciada")
-    assert sent == ["Peugeot e-2008: Carga iniciada"]
+    CarNotifier(Rec(), "Peugeot e-2008: ").send("charge_started", "Carga iniciada")
+    assert sent == [("charge_started", "Peugeot e-2008: Carga iniciada")]
 
 
 def test_fake_mode_has_two_cars(monkeypatch):

@@ -30,7 +30,8 @@ class AppConfig(BaseModel):
     offset_min: int = Field(10, ge=0, le=60)
     battery_limit: int = Field(80, ge=50, le=100)
     discord_webhook: str | None = None
-    discord_info: bool = False
+    discord_info: bool = False  # legacy: only the default of the "command_ok" notification (notify.py)
+    notifications: dict[str, bool] = {}  # per-type switches set by the owner; missing keys take notify.py defaults
     refresh_min: int = 5
     password_hash: str | None = None
     session_secret: str = Field(default_factory=lambda: secrets.token_hex(32))

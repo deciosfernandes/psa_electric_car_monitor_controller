@@ -21,9 +21,16 @@ import { apiGet, apiSend } from '../api'
 import { SetupWizard } from '../components/SetupWizard'
 import { Hint, PageHeader, Section } from '../components/ui'
 
+interface NotificationType {
+  key: string
+  group: string
+  label: string
+  description: string
+}
 interface Settings {
   discord_webhook_set: boolean
-  discord_info: boolean
+  notifications: Record<string, boolean>
+  notification_types: NotificationType[]
   refresh_min: number
   battery_capacity_kwh: number
 }
@@ -71,12 +78,11 @@ function DiscordCard({ saved }: { saved: Settings }) {
   const qc = useQueryClient()
   const [webhook, setWebhook] = useState('') // never pre-filled: the backend does not return it
   const [replacing, setReplacing] = useState(false)
-  const [info, setInfo] = useState(saved.discord_info)
   const [justSaved, setJustSaved] = useState(false)
   const showInput = !saved.discord_webhook_set || replacing
   const save = useMutation({
     mutationFn: (v: { webhook?: string }) =>
-      apiSend<Settings>('PUT', '/api/settings', { discord_webhook: v.webhook, discord_info: info, refresh_min: saved.refresh_min }),
+      apiSend<Settings>('PUT', '/api/settings', { discord_webhook: v.webhook }),
     onSuccess: (d) => {
       qc.setQueryData(['settings'], d)
       setWebhook('')
@@ -89,7 +95,7 @@ function DiscordCard({ saved }: { saved: Settings }) {
 
   return (
     <Section title="Discord" action={<Saved show={justSaved} />}>
-      <Hint sx={{ mb: 1.5 }}>Os alertas da aplicação (por exemplo, falhas da automação) são enviados para um webhook do Discord.</Hint>
+      <Hint sx={{ mb: 1.5 }}>As notificações da aplicação são enviadas para um webhook do Discord. Escolha abaixo os tipos a enviar.</Hint>
       {showInput ? (
         <InlineForm onSubmit={() => save.mutate({ webhook })}>
           <TextField
@@ -129,23 +135,7 @@ function DiscordCard({ saved }: { saved: Settings }) {
           </Button>
         </Stack>
       )}
-      <FormControlLabel
-        sx={{ mt: 2, display: 'flex', alignItems: 'center' }}
-        control={
-          <Switch
-            checked={info}
-            onChange={(e) => {
-              setInfo(e.target.checked)
-              setJustSaved(false)
-            }}
-          />
-        }
-        label="Enviar mensagens informativas (início e fim de carga)"
-      />
       <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: 'wrap', alignItems: 'center', mt: 1.5 }}>
-        <Button variant="contained" disabled={info === saved.discord_info} loading={save.isPending && save.variables?.webhook === undefined} onClick={() => save.mutate({})}>
-          Guardar
-        </Button>
         <Button variant="outlined" disabled={!saved.discord_webhook_set} loading={test.isPending} onClick={() => test.mutate()}>
           Enviar teste
         </Button>
@@ -160,13 +150,75 @@ function DiscordCard({ saved }: { saved: Settings }) {
   )
 }
 
+/** One switch per notification type, grouped as the backend catalog orders them; each toggle saves at once. */
+function NotificationTypesCard({ saved }: { saved: Settings }) {
+  const qc = useQueryClient()
+  const [justSaved, setJustSaved] = useState(false)
+  const save = useMutation({
+    mutationFn: (change: Record<string, boolean>) => apiSend<Settings>('PUT', '/api/settings', { notifications: change }),
+    onMutate: async (change) => {
+      setJustSaved(false)
+      await qc.cancelQueries({ queryKey: ['settings'] })
+      const before = qc.getQueryData<Settings>(['settings'])
+      if (before) qc.setQueryData<Settings>(['settings'], { ...before, notifications: { ...before.notifications, ...change } })
+      return { before }
+    },
+    onError: (_e, change, ctx) => {
+      // roll back only the switches of this request: another toggle may have been saved meanwhile
+      const previous = Object.fromEntries(Object.keys(change).map((k) => [k, ctx?.before?.notifications[k] ?? false]))
+      qc.setQueryData<Settings>(['settings'], (cur) => (cur ? { ...cur, notifications: { ...cur.notifications, ...previous } } : cur))
+    },
+    onSuccess: (d) => {
+      qc.setQueryData(['settings'], d)
+      setJustSaved(true)
+    },
+  })
+  const groups = [...new Set(saved.notification_types.map((t) => t.group))]
+  return (
+    <Section title="Tipos de notificação" action={<Saved show={justSaved && !save.isPending} />}>
+      <Hint sx={{ mb: 1 }}>
+        Cada alteração é guardada de imediato.{' '}
+        {saved.discord_webhook_set ? 'As mensagens são enviadas para o webhook do Discord acima.' : 'Nada é enviado enquanto o webhook do Discord não estiver definido.'}
+      </Hint>
+      {groups.map((group) => (
+        <Box key={group} component="fieldset" sx={{ border: 0, p: 0, m: 0, mt: 2, minWidth: 0 }}>
+          <Box component="legend" sx={{ p: 0, mb: 0.5, typography: 'subtitle2', color: 'text.secondary' }}>
+            {group}
+          </Box>
+          {saved.notification_types
+            .filter((t) => t.group === group)
+            .map((t) => (
+              <FormControlLabel
+                key={t.key}
+                labelPlacement="start"
+                sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1.5, mx: 0, py: 0.75, borderTop: 1, borderColor: 'divider', '& .MuiFormControlLabel-label': { flex: 1, minWidth: 0 } }}
+                control={<Switch checked={saved.notifications[t.key] ?? false} onChange={(e) => save.mutate({ [t.key]: e.target.checked })} />}
+                label={
+                  <Box sx={{ minWidth: 0 }}>
+                    <Box component="span" sx={{ display: 'block', typography: 'body2', fontWeight: 600 }}>
+                      {t.label}
+                    </Box>
+                    <Box component="span" sx={{ display: 'block', typography: 'body2', color: 'text.secondary' }}>
+                      {t.description}
+                    </Box>
+                  </Box>
+                }
+              />
+            ))}
+        </Box>
+      ))}
+      <Err message={save.isError ? `Não foi possível guardar: ${errorText(save.error)}` : null} />
+    </Section>
+  )
+}
+
 function RefreshCard({ saved }: { saved: Settings }) {
   const qc = useQueryClient()
   const [minutes, setMinutes] = useState<number>(saved.refresh_min)
   const [justSaved, setJustSaved] = useState(false)
   const ok = Number.isInteger(minutes) && minutes >= 1 && minutes <= 60
   const save = useMutation({
-    mutationFn: () => apiSend<Settings>('PUT', '/api/settings', { discord_info: saved.discord_info, refresh_min: minutes }),
+    mutationFn: () => apiSend<Settings>('PUT', '/api/settings', { refresh_min: minutes }),
     onSuccess: (d) => {
       qc.setQueryData(['settings'], d)
       setJustSaved(true)
@@ -204,11 +256,7 @@ function CapacityCard({ saved }: { saved: Settings }) {
   const ok = Number.isFinite(kwh) && kwh >= 10 && kwh <= 150
   const save = useMutation({
     mutationFn: () =>
-      apiSend<Settings>('PUT', '/api/settings', {
-        discord_info: saved.discord_info,
-        refresh_min: saved.refresh_min,
-        battery_capacity_kwh: kwh,
-      }),
+      apiSend<Settings>('PUT', '/api/settings', { battery_capacity_kwh: kwh }),
     onSuccess: (d) => {
       qc.setQueryData(['settings'], d)
       setJustSaved(true)
@@ -387,7 +435,12 @@ export default function Definicoes() {
         {tab === 'notificacoes' && (
           <>
             {settings.isError && <SettingsError />}
-            {settings.data && <DiscordCard saved={settings.data} />}
+            {settings.data && (
+              <>
+                <DiscordCard saved={settings.data} />
+                <NotificationTypesCard saved={settings.data} />
+              </>
+            )}
           </>
         )}
         {tab === 'seguranca' && <PasswordCard />}

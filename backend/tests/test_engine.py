@@ -28,14 +28,21 @@ def db(tmp_path, monkeypatch):
 
 class FakeNotifier:
     def __init__(self):
-        self.alerts: list[str] = []
-        self.infos: list[str] = []
+        self.sent: list[tuple[str, str]] = []
 
-    def alert(self, msg: str) -> None:
-        self.alerts.append(msg)
+    def send(self, kind: str, msg: str) -> None:
+        self.sent.append((kind, msg))
 
-    def info(self, msg: str) -> None:
-        self.infos.append(msg)
+    def of(self, kind: str) -> list[str]:
+        return [m for k, m in self.sent if k == kind]
+
+    @property
+    def alerts(self) -> list[str]:
+        return self.of("command_failed")
+
+    @property
+    def infos(self) -> list[str]:
+        return self.of("command_ok")
 
 
 class FakeTimer:
@@ -476,11 +483,11 @@ def test_info_message_on_verified_success():
     engine.tick()
     assert notifier.infos == []  # only once verified
     engine.verify_now()
-    assert notifier.infos == ["⏸ Carga diferida (Fora do vazio (ponta))"]
+    assert notifier.infos == ["✅ Fora do vazio (ponta) → diferido ligado"]
     clock.now = datetime(2026, 11, 13, 1, 0, tzinfo=TZ)  # vazio
     engine.tick()
     engine.verify_now()
-    assert notifier.infos[-1] == "🔌 Carga iniciada (Período de vazio)"
+    assert notifier.infos[-1] == "✅ Período de vazio → diferido desligado"
 
 
 def test_no_info_message_when_not_verified():
@@ -941,3 +948,153 @@ def test_arriving_at_work_logs_work_specific_pause_text():
     engine.tick()
     assert "No Trabalho — automação de Casa em pausa" in messages()
     assert not [m for m in messages() if "carga já pedida" in m]
+
+
+# ---- notifications ----------------------------------------------------------------------------------
+
+
+def at(minute: int) -> datetime:
+    return (thu(19) + timedelta(minutes=minute)).astimezone(UTC)
+
+
+def status(minute: int, **kw):
+    return snap(at=at(minute), **kw)
+
+
+def test_charge_started_and_ended_notified_once_with_kwh_and_cost():
+    engine, gw, notifier, *_ = make(car=snap(plugged=True, charging=False, soc=40.0))
+    engine.on_status(status(0, plugged=True, charging=False, soc=40.0))
+    assert notifier.of("charge_started") == []
+    engine.on_status(status(1, plugged=True, charging=True, soc=41.0))
+    engine.on_status(status(30, plugged=True, charging=True, soc=50.0))
+    assert notifier.of("charge_started") == ["⚡ Carga iniciada em Casa (bateria 41 %)"]
+    engine.on_status(status(65, plugged=True, charging=False, soc=60.0))
+    assert notifier.of("charge_ended") == []  # one "not charging" does not end a session yet
+    engine.on_status(status(66, plugged=True, charging=False, soc=60.0))
+    engine.on_status(status(67, plugged=True, charging=False, soc=60.0))
+    [ended] = notifier.of("charge_ended")
+    [session] = CAR.charge_sessions(10)
+    assert session.cost_eur is not None  # frozen at the end, priced from the Casa tariff
+    cost = f"{session.cost_eur:.2f} €".replace(".", ",")
+    assert ended.startswith(f"🔋 Carga terminada: 8,7 kWh · {cost} · ")  # (60 - 41) % of 46 kWh
+    assert ended.endswith(" · bateria 60 % · 1h05")
+    assert notifier.of("charge_started") == ["⚡ Carga iniciada em Casa (bateria 41 %)"]
+
+
+def test_charge_ended_without_price_says_so():
+    store.save_place(Place(name="Amigo", kind="other", lat=OTHER[0], lon=OTHER[1]))  # no price
+    where = {"latitude": OTHER[0], "longitude": OTHER[1]}
+    engine, gw, notifier, *_ = make(car=snap(plugged=True, charging=False, soc=40.0, **where))
+    engine.on_status(status(0, plugged=True, charging=False, soc=40.0, **where))
+    engine.on_status(status(1, plugged=True, charging=True, soc=40.0, **where))
+    engine.on_status(status(31, plugged=False, charging=False, soc=50.0, **where))
+    assert notifier.of("charge_started") == ["⚡ Carga iniciada em Amigo (bateria 40 %)"]
+    assert notifier.of("charge_ended") == ["🔋 Carga terminada: 4,6 kWh · sem preço · bateria 50 % · 0h30"]
+
+
+def test_partial_charge_notifies_end_but_not_start():
+    engine, gw, notifier, *_ = make()
+    engine.on_status(status(0, plugged=True, charging=True, soc=50.0))  # already charging on first sight
+    engine.on_status(status(20, plugged=False, charging=False, soc=55.0))
+    assert notifier.of("charge_started") == []
+    [ended] = notifier.of("charge_ended")
+    assert ended.endswith(" · bateria 55 % · ≥ 0h20")
+
+
+def test_cable_plug_and_unplug_ignore_first_sight_and_unknown():
+    engine, gw, notifier, *_ = make(car=snap(plugged=True, charging=False, soc=50.0))
+    engine.on_status(status(0, plugged=True, charging=False, soc=50.0))  # first sight: no transition
+    engine.on_status(status(1, plugged=None, charging=None, soc=50.0))  # unknown is never "unplugged"
+    engine.on_status(status(2, plugged=True, charging=False, soc=50.0))
+    assert notifier.of("cable_plugged") == [] and notifier.of("cable_unplugged") == []
+    engine.on_status(status(3, plugged=False, charging=False, soc=50.0))
+    engine.on_status(status(4, plugged=None, charging=None, soc=50.0))
+    engine.on_status(status(5, plugged=False, charging=False, soc=50.0))
+    assert notifier.of("cable_unplugged") == ["🔌 Cabo desligado"] and notifier.of("cable_plugged") == []
+    engine.on_status(status(6, plugged=True, charging=False, soc=50.0))
+    engine.on_status(status(7, plugged=True, charging=False, soc=50.0))
+    assert notifier.of("cable_plugged") == ["🔌 Cabo ligado"]
+    assert notifier.of("cable_unplugged") == ["🔌 Cabo desligado"]
+
+
+def test_cable_first_sight_unplugged_is_not_a_transition():
+    engine, gw, notifier, *_ = make(car=snap(plugged=False, charging=False, soc=50.0))
+    engine.on_status(status(0, plugged=False, charging=False, soc=50.0))
+    assert notifier.of("cable_unplugged") == []
+
+
+def test_manual_end_on_cancel_once():
+    engine, gw, notifier, *_ = make(car=snap(plugged=True, charging=False, soc=50.0), apply_effect=True)
+    engine.manual_charge()
+    assert notifier.of("manual_ended") == []
+    engine.cancel_override()
+    engine.cancel_override()  # nothing left to cancel
+    assert notifier.of("manual_ended") == ["⏹ Carga manual terminada (cancelada)"]
+
+
+def test_manual_end_on_unplug():
+    engine, gw, notifier, *_ = make(car=snap(plugged=True, charging=False, soc=50.0), apply_effect=True)
+    engine.manual_charge()
+    engine.on_status(snap(plugged=False, charging=False, charge_status="Disconnected"))
+    engine.on_status(snap(plugged=False, charging=False, charge_status="Disconnected"))
+    assert notifier.of("manual_ended") == ["⏹ Carga manual terminada (cabo desligado)"]
+
+
+def test_manual_end_at_battery_limit():
+    engine, gw, notifier, *_ = make(car=snap(plugged=True, charging=False, soc=50.0), apply_effect=True)
+    engine.manual_charge()
+    engine.on_status(snap(plugged=True, charging=True, soc=80.0))
+    assert notifier.of("manual_ended") == ["⏹ Carga manual terminada (Limite de 80 % atingido)"]
+
+
+def test_manual_charge_without_override_sends_no_manual_end():
+    CAR.save_car_config(CarConfig(vin="FAKEVIN", automation_enabled=False))
+    engine, gw, notifier, *_ = make(car=snap(plugged=True, charging=False, soc=50.0), apply_effect=True)
+    engine.manual_charge()
+    engine.on_status(snap(plugged=False, charging=False, charge_status="Disconnected"))
+    assert notifier.of("manual_ended") == []
+
+
+def test_battery_limit_when_charging_stops_at_the_limit():
+    engine, gw, notifier, *_ = make(car=snap(plugged=True, charging=True, soc=79.0))
+    engine.on_status(status(0, plugged=True, charging=True, soc=79.0))
+    assert notifier.of("battery_limit") == []
+    engine.on_status(status(1, plugged=True, charging=False, soc=80.0))
+    engine.on_status(status(2, plugged=True, charging=False, soc=80.0))
+    assert notifier.of("battery_limit") == ["🔋 Limite de 80 % atingido: carga parada (80 %)"]
+
+
+def test_battery_limit_once_when_the_engine_defer_stops_the_charge():
+    engine, gw, notifier, *_ = make(car=snap(plugged=True, charging=True, soc=81.0), apply_effect=True)
+    engine.on_status(status(0, plugged=True, charging=True, soc=81.0))  # starts the limit defer
+    assert notifier.of("battery_limit") == []
+    engine.verify_now()  # confirmed: the charge stopped
+    assert notifier.of("battery_limit") == ["🔋 Limite de 80 % atingido: carga parada (81 %)"]
+    engine.on_status(status(5, plugged=True, charging=False, soc=81.0))  # the stop seen again by the poller
+    assert len(notifier.of("battery_limit")) == 1
+
+
+def test_no_battery_limit_when_not_charging_or_below_or_disabled():
+    engine, gw, notifier, *_ = make(car=snap(plugged=True, charging=False, soc=85.0), apply_effect=True)
+    engine.on_status(status(0, plugged=True, charging=False, soc=85.0))  # limit defer at Casa, never charging
+    engine.verify_now()
+    engine.on_status(status(1, plugged=True, charging=True, soc=60.0))
+    engine.on_status(status(2, plugged=True, charging=False, soc=60.0))  # stops below the limit
+    CAR.save_car_config(CarConfig(vin="FAKEVIN", battery_limit_enabled=False))
+    engine.on_status(status(3, plugged=True, charging=True, soc=90.0))
+    engine.on_status(status(4, plugged=True, charging=False, soc=90.0))
+    assert notifier.of("battery_limit") == []
+
+
+def test_notification_failure_never_breaks_the_engine():
+    class Broken:
+        def send(self, kind, msg):
+            raise RuntimeError("down")
+
+    gw = FakeGateway(snap(plugged=True, charging=False, soc=40.0))
+    engine = Engine(gw, Broken(), clock=Clock(thu(19)), scheduler=FakeScheduler(), wait=no_wait)
+    engine.on_status(status(0, plugged=True, charging=False, soc=40.0))
+    engine.on_status(status(1, plugged=False, charging=False, soc=40.0))
+    engine.on_status(status(2, plugged=True, charging=True, soc=41.0))
+    assert messages("info")[0] == "Cabo ligado"  # the evaluation went on after the failed notification
+    assert CAR.open_charge_session() is not None

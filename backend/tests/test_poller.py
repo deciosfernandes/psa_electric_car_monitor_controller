@@ -20,12 +20,11 @@ def db(tmp_path, monkeypatch):
 class FakeNotifier:
     def __init__(self):
         self.alerts: list[str] = []
+        self.kinds: list[str] = []
 
-    def alert(self, msg: str) -> None:
+    def send(self, kind: str, msg: str) -> None:
+        self.kinds.append(kind)
         self.alerts.append(msg)
-
-    def info(self, msg: str) -> None:
-        pass
 
 
 class RecordingEngine:
@@ -113,6 +112,7 @@ def test_auth_error_alerts_once():
         poller.run_once()
         clock.advance(minutes=5)
     assert notifier.alerts == [ALERT_AUTH]
+    assert notifier.kinds == ["psa_auth"]
     assert ALERT_AUTH == "🔑 PSACC: sessão PSA expirada, refaça o login em Definições"
     assert engine.statuses == [] and poller.latest() is None
     gateway.raise_next = None
@@ -144,6 +144,7 @@ def test_mqtt_down_15_min_alerts_once():
     clock.advance(minutes=10)
     poller.run_once()
     assert notifier.alerts == [ALERT_MQTT]
+    assert notifier.kinds == ["mqtt"]
     gateway.mqtt_up = True
     poller.run_once()
     gateway.mqtt_up = False

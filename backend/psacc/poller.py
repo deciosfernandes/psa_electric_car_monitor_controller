@@ -223,7 +223,7 @@ class Poller:
             return
         if not self._auth_alerted:
             self._auth_alerted = True
-            self.notifier.alert(ALERT_AUTH)
+            self.notifier.send("psa_auth", ALERT_AUTH)
 
     def _check_mqtt(self, now: datetime) -> None:
         if self.gateway.mqtt_connected():
@@ -233,7 +233,7 @@ class Poller:
             self._mqtt_down_since = now
         if not self._mqtt_alerted and now - self._mqtt_down_since >= MQTT_DOWN_ALERT_AFTER:
             self._mqtt_alerted = True
-            self.notifier.alert(ALERT_MQTT)
+            self.notifier.send("mqtt", ALERT_MQTT)
 
     # ---- background thread ----------------------------------------------------------------------------
 

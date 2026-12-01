@@ -12,7 +12,18 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const settings = { discord_webhook_set: false, discord_info: false, refresh_min: 5, battery_capacity_kwh: 46 }
+const notification_types = [
+  { key: 'psa_auth', group: 'Falhas', label: 'Sessão PSA perdida', description: 'A sessão expirou.' },
+  { key: 'charge_started', group: 'Carga', label: 'Carga iniciada', description: 'Início de uma carga.' },
+  { key: 'cable_plugged', group: 'Cabo e limite', label: 'Cabo ligado', description: 'O cabo foi ligado.' },
+]
+const settings = {
+  discord_webhook_set: true,
+  notifications: { psa_auth: true, charge_started: true, cable_plugged: false },
+  notification_types,
+  refresh_min: 5,
+  battery_capacity_kwh: 46,
+}
 
 function setup(url: string) {
   const f = vi.fn(async (path: string, init?: RequestInit) => {
@@ -59,5 +70,46 @@ describe('Definicoes capacity', () => {
     await waitFor(() => expect(f.mock.calls.some(([, i]) => i?.method === 'PUT')).toBe(true))
     const put = f.mock.calls.find(([, i]) => i?.method === 'PUT')!
     expect(JSON.parse(put[1]?.body as string).battery_capacity_kwh).toBe(48)
+  })
+})
+
+describe('Definicoes notifications', () => {
+  it('lists every type by group and drops the old info switch', async () => {
+    setup('/definicoes?tab=notificacoes')
+    expect(await screen.findByText('Tipos de notificação')).toBeTruthy()
+    for (const g of ['Falhas', 'Carga', 'Cabo e limite']) expect(screen.getByText(g)).toBeTruthy()
+    expect((screen.getByRole('switch', { name: /Sessão PSA perdida/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('switch', { name: /Cabo ligado/ }) as HTMLInputElement).checked).toBe(false)
+    expect(screen.queryByText(/início e fim de carga/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Enviar teste' })).toBeTruthy()
+  })
+
+  it('saves a toggle at once with only that type', async () => {
+    const f = setup('/definicoes?tab=notificacoes')
+    fireEvent.click(await screen.findByRole('switch', { name: /Cabo ligado/ }))
+    await waitFor(() => expect(f.mock.calls.some(([, i]) => i?.method === 'PUT')).toBe(true))
+    const put = f.mock.calls.find(([, i]) => i?.method === 'PUT')!
+    expect(put[0]).toBe('/api/settings')
+    expect(JSON.parse(put[1]?.body as string)).toEqual({ notifications: { cable_plugged: true } })
+  })
+
+  it('rolls the switch back and shows the error when saving fails', async () => {
+    const f = vi.fn(async (_path: string, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Response(JSON.stringify({ detail: 'Tipo de notificação desconhecido: x' }), { status: 422 })
+        : new Response(JSON.stringify(settings), { status: 200 }),
+    )
+    vi.stubGlobal('fetch', f)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/definicoes?tab=notificacoes']}>
+          <Definicoes />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const sw = (await screen.findByRole('switch', { name: /Carga iniciada/ })) as HTMLInputElement
+    fireEvent.click(sw)
+    expect(await screen.findByText(/Não foi possível guardar/)).toBeTruthy()
+    await waitFor(() => expect((screen.getByRole('switch', { name: /Carga iniciada/ }) as HTMLInputElement).checked).toBe(true))
   })
 })

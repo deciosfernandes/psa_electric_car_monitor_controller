@@ -132,11 +132,8 @@ class CarNotifier:
     def __init__(self, notifier, prefix: str):
         self._notifier, self._prefix = notifier, prefix
 
-    def alert(self, msg: str) -> None:
-        self._notifier.alert(self._prefix + msg)
-
-    def info(self, msg: str) -> None:
-        self._notifier.info(self._prefix + msg)
+    def send(self, kind: str, msg: str) -> None:
+        self._notifier.send(kind, self._prefix + msg)
 
 
 def _gateways(loaded: CarGateway | Mapping[str, CarGateway] | None) -> dict[str, CarGateway]:

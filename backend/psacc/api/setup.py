@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from .. import setup_flow, store
+from ..notify import NOTIFICATION_KEYS, NOTIFICATION_TYPES, notification_settings
 from ..psa.constants import BRAND
 from ..psa.otp.otp import otp_path
 from . import NO_PSA, selected_vin, start_car
@@ -41,8 +42,8 @@ class OtpIn(BaseModel):
 
 class SettingsIn(BaseModel):
     discord_webhook: str | None = None  # None keeps the current one, "" removes it
-    discord_info: bool
-    refresh_min: int = Field(ge=1, le=60)
+    refresh_min: int | None = Field(None, ge=1, le=60)  # None keeps the current value
+    notifications: dict[str, bool] | None = None  # partial: only the types given change
     battery_capacity_kwh: float | None = Field(None, ge=10, le=150)  # None keeps the current value
 
     @field_validator("discord_webhook")
@@ -50,6 +51,14 @@ class SettingsIn(BaseModel):
     def _https(cls, v: str | None) -> str | None:
         if v and not v.startswith("https://"):
             raise ValueError("O webhook do Discord tem de começar por https://")
+        return v
+
+    @field_validator("notifications")
+    @classmethod
+    def _known_types(cls, v: dict[str, bool] | None) -> dict[str, bool] | None:
+        unknown = sorted(set(v or ()) - NOTIFICATION_KEYS)
+        if unknown:
+            raise ValueError(f"Tipo de notificação desconhecido: {', '.join(unknown)}")
         return v
 
 
@@ -118,7 +127,11 @@ def setup_state(request: Request) -> dict:
 def _settings(cfg: store.AppConfig, car: store.CarConfig) -> dict:
     return {
         "discord_webhook_set": bool(cfg.discord_webhook),
-        "discord_info": cfg.discord_info,
+        "notifications": notification_settings(cfg),
+        "notification_types": [
+            {"key": t.key, "group": t.group, "label": t.label, "description": t.description}
+            for t in NOTIFICATION_TYPES
+        ],
         "refresh_min": cfg.refresh_min,
         "battery_capacity_kwh": car.battery_capacity_kwh,  # the selected car's
     }
@@ -141,8 +154,10 @@ def put_settings(body: SettingsIn, request: Request) -> dict:
     cfg = store.get_config()
     if body.discord_webhook is not None:
         cfg.discord_webhook = body.discord_webhook or None
-    cfg.discord_info = body.discord_info
-    cfg.refresh_min = body.refresh_min
+    if body.refresh_min is not None:
+        cfg.refresh_min = body.refresh_min
+    if body.notifications:
+        cfg.notifications = cfg.notifications | body.notifications
     car = _car_config(request)
     if body.battery_capacity_kwh is not None:
         car.battery_capacity_kwh = body.battery_capacity_kwh

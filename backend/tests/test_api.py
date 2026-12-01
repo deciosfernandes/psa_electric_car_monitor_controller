@@ -330,17 +330,37 @@ def test_tariff_events_7_days(logged):
 def test_settings_hide_webhook(logged):
     r = logged.put(
         "/api/settings",
-        json={"discord_webhook": "https://discord.example/hook", "discord_info": True, "refresh_min": 10},
+        json={"discord_webhook": "https://discord.example/hook", "refresh_min": 10},
     )
     assert r.status_code == 200
     body = logged.get("/api/settings").json()
-    assert body == {
-        "discord_webhook_set": True,
-        "discord_info": True,
-        "refresh_min": 10,
-        "battery_capacity_kwh": 46,
-    }
+    assert body["discord_webhook_set"] is True
+    assert body["refresh_min"] == 10 and body["battery_capacity_kwh"] == 46
     assert "discord.example" not in r.text
+
+
+def test_settings_notifications_round_trip(logged):
+    from psacc.notify import NOTIFICATION_TYPES
+
+    body = logged.get("/api/settings").json()
+    assert [t["key"] for t in body["notification_types"]] == [t.key for t in NOTIFICATION_TYPES]
+    assert all(t["label"] and t["description"] and t["group"] for t in body["notification_types"])
+    assert body["notifications"] == {t.key: t.default for t in NOTIFICATION_TYPES}
+
+    r = logged.put("/api/settings", json={"notifications": {"mqtt": False, "cable_plugged": True}})
+    assert r.status_code == 200
+    assert r.json()["notifications"]["mqtt"] is False and r.json()["notifications"]["cable_plugged"] is True
+    after = logged.get("/api/settings").json()
+    assert after["notifications"] == body["notifications"] | {"mqtt": False, "cable_plugged": True}
+    assert after["refresh_min"] == body["refresh_min"]  # a partial update leaves the rest alone
+    assert store.get_config().notifications == {"mqtt": False, "cable_plugged": True}
+
+
+def test_settings_unknown_notification_type_422(logged):
+    r = logged.put("/api/settings", json={"notifications": {"mqtt": True, "sms": True}})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "Tipo de notificação desconhecido: sms"
+    assert store.get_config().notifications == {}
 
 
 def test_without_psa_account_car_endpoints_503():
