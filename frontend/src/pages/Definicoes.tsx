@@ -334,7 +334,7 @@ export default function Definicoes() {
     )
 
   return (
-    <Box sx={{ maxWidth: 1100, minWidth: 0 }}>
+    <Box sx={{ minWidth: 0 }}>
       <PageHeader title="Definições" subtitle="Conta PSA, carro, locais, notificações e acesso à aplicação." />
       <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2.5 }}>
         <Tabs value={tab} onChange={(_, v: TabValue) => select(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile aria-label="Secções das definições">
@@ -361,7 +361,8 @@ export default function Definicoes() {
         </Tabs>
       </Box>
 
-      <Box role="tabpanel" id={`def-panel-${tab}`} aria-labelledby={`def-tab-${tab}`} sx={{ display: 'grid', gap: 1.75, minWidth: 0 }}>
+      <Box role="tabpanel" id={`def-panel-${tab}`} aria-labelledby={`def-tab-${tab}`} sx={{ display: 'grid', gap: 1.75, minWidth: 0, maxWidth: tab === 'locais' ? 'none' : 960 }}>
+        {/* ponytail: forms capped at 960 px so fields stay readable; the places map uses the full width */}
         {tab === 'psa' && (
           <Section title="Conta PSA">
             <Hint sx={{ mb: 2 }}>Ligação à conta da aplicação móvel do carro (MyPeugeot ou semelhante), necessária para ler o estado e enviar comandos.</Hint>
