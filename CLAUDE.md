@@ -76,7 +76,9 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
   `soc_batt`/`autonomy_zev`. `setup_flow.py` is the shared login/OTP flow (saves tokens after SMS request and
   gateway start).
 - `tariff/`: `model.py` (seasons by month, Winter Nov-May / Summer Jun-Oct, day types, period slots, dated
-  prices, validation), `presets.py` (built-in "EDA tri-horario semanal"), `schedule.py` (period at a time,
+  prices without IVA plus `vat_pct` (default 16 %) that `price_at` adds, validation), `presets.py` (built-in "EDA
+  tri-horario semanal" with the EDA 2026 BTN tri-horaria prices; "Repor" keeps the user's prices and IVA and only adds
+  missing preset ones), `schedule.py` (period at a time,
   desired mode, next vazio start, planned charge/defer events).
 - `places.py`: places (kind home/work/other, radius 25–2000 m, default 150 m; price only for other), pure helpers.
   `update_fix()` stores a newer position fix; `locate()` returns home/work/other/unknown/unset. A fix older than
@@ -91,11 +93,14 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
   the car once per snapshot (`engine.last_where`/`last_place`).
 - `history/`: `charges.py` (ChargeDetector: sessions, `partial` when already charging on first sight), `cost.py`
   (home split per tariff period; work 0 €; other = place price; unknown = null), `trips.py` (TripDetector from
-  the odometer; MQTT-only updates ignored; kWh from the SoC drop, approximate). Fed from `Engine.on_status` with
+  the odometer; MQTT-only updates ignored; kWh from the SoC drop, approximate; saving a place fills unnamed "other" trip
+  ends inside its radius via `store.label_trips`, never named or "unknown" ends). Fed from `Engine.on_status` with
   that evaluation's place; failures are logged only; no extra wake-ups. History is kept forever. Usable capacity
   `AppConfig.battery_capacity_kwh` defaults to 46 kWh. Charge kWh and cost are frozen when the session ends (capacity
   and the "other" place price in force then, stored on the row); reads never recompute, only a price override edit
-  does; changing the capacity later does not rewrite history (like trips).
+  does; changing the capacity later does not rewrite history (like trips), except the explicit
+  `POST /api/charges/recalculate {since}` (Cargas button), which re-runs `refresh_session_cost` on ended sessions since
+  that Azores day (overrides kept). IVA applies to tariff prices only, not to "other" place prices or overrides.
 - `poller.py`: background thread; reads state (REST + MQTT pushes, MQTT handled off the paho thread), feeds the
   engine at planned events, persists rotated tokens, raises health alerts. It wakes the car only when plugged
   in/unknown and near a planned event (plus one follow-up 3 min after each), while a verification is pending,

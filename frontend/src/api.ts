@@ -92,7 +92,8 @@ export interface Price {
 export interface Tariff {
   name: string
   seasons: Season[]
-  prices: Price[]
+  prices: Price[] // EUR/kWh without IVA
+  vat_pct: number // IVA added to the prices
 }
 
 export interface Activity {

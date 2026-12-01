@@ -28,6 +28,8 @@ function setup() {
         ? [{ at: now, soc: 31, rate_kmh: 20 }]
         : init?.method === 'PUT'
           ? {}
+          : init?.method === 'POST'
+            ? { updated: 2 }
           : charges
     return new Response(JSON.stringify(body), { status: 200 })
   })
@@ -73,5 +75,15 @@ describe('Cargas', () => {
       expect(put?.[0]).toBe('/api/charges/2/price')
       expect(JSON.parse(put?.[1]?.body as string)).toEqual({ eur_kwh: 0.25 })
     })
+  })
+
+  it('recalculates charges since the chosen date', async () => {
+    const f = setup()
+    fireEvent.change(await screen.findByLabelText('Recalcular desde'), { target: { value: '2026-10-01' } })
+    fireEvent.click(screen.getByText('Recalcular'))
+    expect(await screen.findByText('2 cargas recalculadas.')).toBeTruthy()
+    const post = f.mock.calls.find((c) => c[1]?.method === 'POST')!
+    expect(post[0]).toBe('/api/charges/recalculate')
+    expect(JSON.parse(post[1]!.body as string)).toEqual({ since: '2026-10-01' })
   })
 })

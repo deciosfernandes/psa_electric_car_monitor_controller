@@ -194,7 +194,21 @@ function TariffCard({ saved }: { saved: Tariff }) {
       </div>
 
       <div className="card">
-        <div className="label">Preços</div>
+        <div className="label">Preços (sem IVA)</div>
+        <label className="mt-2 flex items-center gap-2 text-[13px]">
+          IVA
+          <input
+            aria-label="IVA (%)"
+            className="field !w-20 !py-1"
+            type="number"
+            min={0}
+            max={100}
+            step="any"
+            value={tariff.vat_pct}
+            onChange={(e) => edit({ ...tariff, vat_pct: e.target.valueAsNumber })}
+          />
+          %
+        </label>
         <div className="mt-2">
           <PriceTable prices={tariff.prices} today={today} onChange={(prices) => edit({ ...tariff, prices })} />
         </div>

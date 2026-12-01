@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 PeriodType = Literal["vazio", "cheias", "ponta"]
 DayType = Literal["weekday", "saturday", "sunday"]
@@ -59,7 +59,8 @@ def _check_day(label: str, slots: list[Slot]) -> None:
 class Tariff(BaseModel):
     name: str
     seasons: list[Season]
-    prices: list[Price] = []
+    prices: list[Price] = []  # EUR/kWh without IVA, as EDA publishes them
+    vat_pct: float = Field(16, ge=0, le=100)  # IVA added to the tariff prices (Açores: 16 %)
 
     @model_validator(mode="after")
     def validate_full(self) -> "Tariff":
@@ -92,5 +93,6 @@ class Tariff(BaseModel):
         raise ValueError(f"O mês {month} não pertence a nenhuma estação")
 
     def price_at(self, period: PeriodType, on: date) -> float | None:
+        """EUR/kWh with IVA in force on that day, or None when no price applies yet."""
         valid = [p for p in self.prices if p.period == period and p.valid_from <= on]
-        return max(valid, key=lambda p: p.valid_from).eur_kwh if valid else None
+        return max(valid, key=lambda p: p.valid_from).eur_kwh * (1 + self.vat_pct / 100) if valid else None

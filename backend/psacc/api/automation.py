@@ -83,7 +83,11 @@ def put_tariff(request: Request, background: BackgroundTasks, payload: dict = Bo
 
 @router.post("/tariff/reset")
 def reset_tariff(request: Request, background: BackgroundTasks) -> dict:
-    tariff = EDA_TRI_SEMANAL.model_copy(update={"prices": store.get_tariff().prices})
+    # Keep the user's prices and IVA; add preset prices for (period, date) pairs the user has none for.
+    current = store.get_tariff()
+    have = {(p.period, p.valid_from) for p in current.prices}
+    prices = current.prices + [p for p in EDA_TRI_SEMANAL.prices if (p.period, p.valid_from) not in have]
+    tariff = EDA_TRI_SEMANAL.model_copy(update={"prices": prices, "vat_pct": current.vat_pct})
     store.save_tariff(tariff)
     _retick(request, background)
     return to_json(tariff)

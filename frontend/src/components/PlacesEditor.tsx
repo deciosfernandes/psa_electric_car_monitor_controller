@@ -8,8 +8,11 @@ import { ageText } from './PainelCards'
 const KIND_TEXT = { home: 'Casa', work: 'Trabalho', other: 'Outro' } as const
 const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Erro inesperado')
 
-// Map starts over Ponta Delgada until a point is chosen.
-const blank = (): Place => ({ id: null, name: '', kind: 'other', lat: 37.74, lon: -25.67, radius_m: 150, price_eur_kwh: null })
+// Map starts over Casa (else Trabalho, else Ponta Delgada) until a point is chosen.
+const blank = (places: Place[] = []): Place => {
+  const at = places.find((p) => p.kind === 'home') ?? places.find((p) => p.kind === 'work')
+  return { id: null, name: '', kind: 'other', lat: at?.lat ?? 37.74, lon: at?.lon ?? -25.67, radius_m: 150, price_eur_kwh: null }
+}
 
 export function PlacesEditor() {
   const qc = useQueryClient()
@@ -45,7 +48,7 @@ export function PlacesEditor() {
       <div className="flex items-center justify-between">
         <div className="label">Locais</div>
         {!draft && (
-          <button className="btn" onClick={() => open(blank())}>
+          <button className="btn" onClick={() => open(blank(places.data))}>
             Adicionar local
           </button>
         )}

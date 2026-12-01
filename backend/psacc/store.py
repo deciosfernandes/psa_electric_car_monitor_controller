@@ -6,7 +6,7 @@ from datetime import date, datetime, timezone
 from typing import Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Field as SQLField
@@ -16,7 +16,7 @@ from . import settings
 from .history.charges import ChargeSample, ChargeSession, session_kwh
 from .history.cost import session_cost
 from .history.trips import Trip
-from .places import Place, PositionFix
+from .places import Place, PositionFix, distance_m
 from .tariff.model import Tariff
 from .tariff.presets import EDA_TRI_SEMANAL
 
@@ -511,6 +511,29 @@ def save_trip(t: Trip) -> Trip:
         s.commit()
         s.refresh(row)
         return _trip(row)
+
+
+def label_trips(place: Place) -> int:
+    """Give `place` to trip ends that were outside every place ("other", no name) and fall within its radius.
+
+    Only fills blanks: named ends and "unknown" ends (stale position) are left as recorded. Returns ends changed."""
+    changed = 0
+    with _session() as s:
+        # ponytail: scans every unnamed trip; fine for one car's history, add a lat/lon index if it ever drags
+        rows = s.exec(select(TripRow).where(or_(TripRow.from_name.is_(None), TripRow.to_name.is_(None)))).all()
+        for row in rows:
+            for end in ("from", "to"):
+                lat, lon = getattr(row, f"{end}_lat"), getattr(row, f"{end}_lon")
+                if getattr(row, f"{end}_kind") != "other" or getattr(row, f"{end}_name") is not None:
+                    continue
+                if lat is None or lon is None or distance_m(lat, lon, place.lat, place.lon) > place.radius_m:
+                    continue
+                setattr(row, f"{end}_kind", place.kind)
+                setattr(row, f"{end}_name", place.name)
+                s.add(row)
+                changed += 1
+        s.commit()
+    return changed
 
 
 def trips(limit: int, offset: int = 0) -> list[Trip]:

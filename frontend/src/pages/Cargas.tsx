@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { apiGet, apiSend, type ChargeSample, type ChargeSession, type ChargeSummary } from '../api'
 import { ChargeCurve } from '../components/ChargeCurve'
+import { PAGE_SIZE, Pager, pageQuery } from '../components/Pager'
 import { PlaceBadge } from '../components/PlaceBadge'
 import { fmtDate, fmtEur, fmtHour, fmtNum, fmtPct } from '../format'
 
@@ -44,8 +45,51 @@ function PriceEditor({ id, onDone }: { id: number; onDone: () => void }) {
   )
 }
 
+/** Rewrites kWh and cost of ended charges since a date with the current tariff, IVA, capacity and place prices. */
+function Recalculate({ today }: { today: Date }) {
+  const qc = useQueryClient()
+  const [since, setSince] = useState(() => `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`)
+  const run = useMutation({
+    mutationFn: () => apiSend<{ updated: number }>('POST', '/api/charges/recalculate', { since }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['charges'] })
+      void qc.invalidateQueries({ queryKey: ['charges-summary'] })
+    },
+  })
+  return (
+    <form
+      className="mb-[14px] flex flex-wrap items-center gap-2 text-[13px]"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (since) run.mutate()
+      }}
+    >
+      <label className="flex items-center gap-2">
+        Recalcular cargas desde
+        <input aria-label="Recalcular desde" className="field !w-auto !py-1" type="date" value={since} onChange={(e) => setSince(e.target.value)} />
+      </label>
+      <button className="btn !py-1" type="submit" disabled={run.isPending || !since}>
+        {run.isPending && <span className="spinner" aria-hidden="true" />}
+        Recalcular
+      </button>
+      <span className="text-xs text-muted">Usa o tarifário, IVA, capacidade e preços dos locais atuais. Preços definidos à mão mantêm-se.</span>
+      {run.isSuccess && <span className="text-xs">{run.data.updated} cargas recalculadas.</span>}
+      {run.isError && (
+        <span role="alert" className="text-xs text-danger-ink">
+          {run.error instanceof Error ? run.error.message : 'Erro ao recalcular'}
+        </span>
+      )}
+    </form>
+  )
+}
+
 export default function Cargas() {
-  const list = useQuery({ queryKey: ['charges'], queryFn: () => apiGet<ChargeSession[]>('/api/charges?limit=500') })
+  const [page, setPage] = useState(0)
+  const list = useQuery({
+    queryKey: ['charges', page],
+    queryFn: () => apiGet<ChargeSession[]>(`/api/charges?${pageQuery(page)}`),
+    placeholderData: keepPreviousData,
+  })
   const summary = useQuery({ queryKey: ['charges-summary'], queryFn: () => apiGet<ChargeSummary>('/api/charges/summary') })
   const [today] = useState(() => new Date())
   const [selected, setSelected] = useState<number | null>(null)
@@ -57,7 +101,8 @@ export default function Cargas() {
   })
 
   if (list.isError || summary.isError) return <div className="card text-danger-ink">Não foi possível obter as cargas.</div>
-  const rows = list.data ?? []
+  const rows = (list.data ?? []).slice(0, PAGE_SIZE)
+  const hasNext = (list.data?.length ?? 0) > PAGE_SIZE
   const s = summary.data
   // The summary counts unknown-cost sessions as 0 EUR: the totals are exact only when every session of the month is complete and priced.
   const inexact = s != null && (s.unpriced > 0 || s.partial > 0)
@@ -98,6 +143,7 @@ export default function Cargas() {
           </div>
         </div>
       )}
+      <Recalculate today={today} />
       <div className="card overflow-x-auto">
         <table className="w-full text-left text-[13px]">
           <thead className="text-xs text-muted">
@@ -169,6 +215,7 @@ export default function Cargas() {
             )}
           </tbody>
         </table>
+        <Pager page={page} hasNext={hasNext} onPage={setPage} />
         {selected !== null ? (
           <ChargeCurve samples={samples.data ?? []} />
         ) : (

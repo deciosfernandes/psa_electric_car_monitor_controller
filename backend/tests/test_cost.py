@@ -14,7 +14,8 @@ TARIFF = EDA_TRI_SEMANAL.model_copy(
         "prices": [
             Price(period="vazio", eur_kwh=0.10, valid_from=date(2026, 1, 1)),
             Price(period="cheias", eur_kwh=0.20, valid_from=date(2026, 1, 1)),
-        ]
+        ],
+        "vat_pct": 0,  # these tests check the period split; IVA has its own test
     }
 )
 
@@ -41,7 +42,7 @@ def test_home_cost_split_by_period():
 
 
 def test_home_without_price_is_none():
-    assert session_cost(make(), SAMPLES, EDA_TRI_SEMANAL, 46) is None
+    assert session_cost(make(), SAMPLES, EDA_TRI_SEMANAL.model_copy(update={"prices": []}), 46) is None
 
 
 def test_work_cost_zero():

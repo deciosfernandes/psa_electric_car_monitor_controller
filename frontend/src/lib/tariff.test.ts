@@ -8,6 +8,7 @@ const sunday = day([0, 1440, 'vazio'])
 const EDA: Tariff = {
   name: 'EDA tri-horário semanal',
   prices: [],
+  vat_pct: 16,
   seasons: [
     {
       name: 'Inverno',

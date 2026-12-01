@@ -40,6 +40,7 @@ describe('grid conversion', () => {
 const TARIFF: Tariff = {
   name: 'EDA',
   prices: [],
+  vat_pct: 16,
   seasons: [
     { name: 'Inverno', months: [11, 12, 1, 2, 3, 4, 5], days: { weekday: edaWinterWeekday, saturday: edaWinterSaturday, sunday: day([0, 1440, 'vazio']) } },
     { name: 'Verão', months: [6, 7, 8, 9, 10], days: { weekday: day([0, 1440, 'cheias']), saturday: day([0, 1440, 'cheias']), sunday: day([0, 1440, 'vazio']) } },

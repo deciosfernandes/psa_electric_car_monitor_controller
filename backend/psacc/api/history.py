@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -56,6 +56,23 @@ def charges_summary(month: str | None = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0
         "unpriced": sum(1 for c in rows if c.cost_eur is None),  # counted as 0 EUR in cost_eur
         "partial": sum(1 for c in rows if c.partial),
     }
+
+
+class Recalculate(BaseModel):
+    since: date  # Azores calendar day; sessions started on or after it
+
+
+@router.post("/charges/recalculate")
+def recalculate(body: Recalculate) -> dict:
+    """Explicit rewrite of frozen history: kWh, "other" place price and cost of every ended session since `since`,
+    with the capacity, place prices and tariff (incl. IVA) in force now. Price overrides are kept."""
+    start = datetime.combine(body.since, time(), TZ).astimezone(UTC)
+    if start > datetime.now(UTC):
+        raise HTTPException(status_code=422, detail="A data não pode ser no futuro")
+    ended = [c for c in store.charge_sessions_between(start, datetime.now(UTC) + timedelta(days=1)) if c.ended_at]
+    for c in ended:
+        store.save_charge_session(store.refresh_session_cost(c))
+    return {"updated": len(ended)}
 
 
 @router.get("/charges/{session_id}/samples")

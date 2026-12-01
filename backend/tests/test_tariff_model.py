@@ -31,7 +31,9 @@ def make(seasons):
 def test_eda_preset_valid():
     Tariff.model_validate(EDA_TRI_SEMANAL.model_dump())
     assert EDA_TRI_SEMANAL.name == "EDA tri-horário semanal"
-    assert EDA_TRI_SEMANAL.prices == []
+    assert EDA_TRI_SEMANAL.vat_pct == 16
+    assert EDA_TRI_SEMANAL.price_at("vazio", date(2026, 10, 1)) == pytest.approx(0.1138 * 1.16)  # IVA added
+    assert EDA_TRI_SEMANAL.price_at("ponta", date(2026, 9, 30)) is None
     assert EDA_TRI_SEMANAL.season_for(11).name == "Inverno"
     assert EDA_TRI_SEMANAL.season_for(6).name == "Verão"
 
@@ -90,7 +92,8 @@ def test_price_at_picks_latest_valid_from():
                 Price(period="vazio", eur_kwh=0.10, valid_from=date(2025, 1, 1)),
                 Price(period="vazio", eur_kwh=0.12, valid_from=date(2026, 1, 1)),
                 Price(period="cheias", eur_kwh=0.20, valid_from=date(2025, 1, 1)),
-            ]
+            ],
+            "vat_pct": 0,
         }
     )
     assert t.price_at("vazio", date(2025, 6, 1)) == 0.10
@@ -108,3 +111,10 @@ def test_rejects_tariff_without_any_vazio():
 def test_all_vazio_tariff_allowed():
     flat = day((0, 1440, "vazio"))
     make([Season(name="Ano", months=list(range(1, 13)), days={"weekday": flat, "saturday": flat, "sunday": flat})])
+
+
+def test_vat_is_validated():
+    data = EDA_TRI_SEMANAL.model_dump()
+    with pytest.raises(ValueError):
+        Tariff.model_validate({**data, "vat_pct": -1})
+    assert Tariff.model_validate({**data, "vat_pct": 0}).price_at("ponta", date(2026, 10, 1)) == 0.2642

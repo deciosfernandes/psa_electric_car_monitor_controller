@@ -247,7 +247,11 @@ def test_put_tariff_roundtrip_and_reset(logged):
     assert logged.get("/api/tariff").json()["name"] == "Meu tarifário"
     reset = logged.post("/api/tariff/reset").json()
     assert reset["name"] == "EDA tri-horário semanal"
-    assert reset["prices"] == tariff["prices"]
+    # user price kept, preset prices for 01/10/2026 added
+    assert reset["prices"][0] == tariff["prices"][0]
+    added = {(p["period"], p["eur_kwh"]) for p in reset["prices"][1:]}
+    assert added == {("ponta", 0.2642), ("cheias", 0.1738), ("vazio", 0.1138)}
+    assert logged.post("/api/tariff/reset").json()["prices"] == reset["prices"]  # idempotent
 
 
 def test_put_automation_out_of_range_422(logged):
@@ -506,6 +510,23 @@ def test_places_from_car_rejects_stale_fix(logged, monkeypatch):
     assert logged.post("/api/places/from-car", json=body).status_code == 200  # odometer unchanged: still valid
 
 
+def test_new_place_names_unnamed_trip_ends_within_radius(logged):
+    from psacc.history.trips import Trip
+
+    now = datetime.now(timezone.utc)
+    store.save_trip(Trip(departed_at=now - timedelta(hours=2), arrived_at=now - timedelta(hours=1), km=5,
+                         from_kind="other", from_lat=38.0, from_lon=-28.0,  # ~50 m from the new place
+                         to_kind="unknown", to_lat=38.0, to_lon=-28.0))  # stale fix: left alone
+    store.save_trip(Trip(departed_at=now - timedelta(hours=4), arrived_at=now - timedelta(hours=3), km=5,
+                         from_kind="other", from_lat=38.1, from_lon=-28.0,  # ~11 km away
+                         to_kind="other", to_name="Ginásio", to_lat=38.0, to_lon=-28.0))  # already named
+    logged.post("/api/places", json={"name": "Praia", "kind": "other", "lat": 38.00045, "lon": -28.0})
+    near, far = logged.get("/api/trips").json()
+    assert (near["from_kind"], near["from_name"]) == ("other", "Praia")
+    assert (near["to_kind"], near["to_name"]) == ("unknown", None)
+    assert far["from_name"] is None and far["to_name"] == "Ginásio"
+
+
 def test_consumption_ignores_trips_with_unknown_energy(logged):
     from psacc.history.trips import Trip
 
@@ -610,7 +631,25 @@ def test_charge_price_put(logged):
     assert logged.put(f"/api/charges/{work.id}/price", json={"eur_kwh": -1}).status_code == 422
 
 
+def test_recalculate_reprices_sessions_since_a_date(logged):
+    from psacc.tariff.presets import EDA_TRI_SEMANAL
+
+    store.save_tariff(EDA_TRI_SEMANAL.model_copy(update={"prices": []}))
+    home, _ = _seed_history()  # home session 03/10/2026, no price then
+    assert store.get_charge_session(home.id).cost_eur is None
+    store.save_tariff(EDA_TRI_SEMANAL)  # prices from 01/10/2026, IVA 16 %
+    r = logged.post("/api/charges/recalculate", json={"since": "2026-10-04"})
+    assert r.status_code == 200
+    assert store.get_charge_session(home.id).cost_eur is None  # before the date: untouched
+    assert logged.post("/api/charges/recalculate", json={"since": "2026-10-01"}).json()["updated"] >= 1
+    cost = store.get_charge_session(home.id).cost_eur
+    assert cost is not None and cost > 23.0 * 0.1138  # at least vazio for all 23 kWh, plus IVA
+    future = (datetime.now(timezone.utc) + timedelta(days=3)).date().isoformat()
+    assert logged.post("/api/charges/recalculate", json={"since": future}).status_code == 422
+
+
 def test_charges_summary_month_uses_azores_time(logged):
+    store.save_tariff(store.get_tariff().model_copy(update={"prices": []}))  # the home session stays unpriced
     _seed_history()
     oct_ = logged.get("/api/charges/summary", params={"month": "2026-10"}).json()
     assert set(oct_) == {"kwh", "cost_eur", "work_pct", "home_pct", "avg_home_eur_kwh", "unpriced", "partial"}

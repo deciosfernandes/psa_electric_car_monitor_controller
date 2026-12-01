@@ -1,4 +1,6 @@
-from .model import Season, Slot, Tariff
+from datetime import date
+
+from .model import Price, Season, Slot, Tariff
 
 
 def _day(*slots: tuple[str, str, str]) -> list[Slot]:
@@ -54,5 +56,12 @@ EDA_TRI_SEMANAL = Tariff(
                 "sunday": _SUNDAY,
             },
         ),
+    ],
+    # EDA "Preçário 2026", BTN <=20,7 kVA e >2,3 kVA, tarifa tri-horária, energia ativa (EUR/kWh), em vigor a partir de
+    # 01/10/2026. Source: files.eda.pt/.../tarifa-em-vigor.pdf. The document does not say whether IVA is included.
+    prices=[
+        Price(period="ponta", eur_kwh=0.2642, valid_from=date(2026, 10, 1)),
+        Price(period="cheias", eur_kwh=0.1738, valid_from=date(2026, 10, 1)),
+        Price(period="vazio", eur_kwh=0.1138, valid_from=date(2026, 10, 1)),
     ],
 )

@@ -19,9 +19,11 @@ class FromCar(BaseModel):
 
 def _save(place: Place) -> dict:
     try:
-        return to_json(store.save_place(place))
+        saved = store.save_place(place)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    store.label_trips(saved)  # unnamed trip ends inside the new/moved place take its name
+    return to_json(saved)
 
 
 @router.get("")
