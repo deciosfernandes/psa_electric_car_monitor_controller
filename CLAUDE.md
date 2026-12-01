@@ -100,7 +100,7 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
   engine at planned events, persists rotated tokens, raises health alerts. It wakes the car only when plugged
   in/unknown and near a planned event (plus one follow-up 3 min after each), while a verification is pending,
   right after plug-in, or when the state is older than 60 min (a REST "unplugged" older than 60 min counts as
-  unknown). `notify.py`: Discord webhook alerts and (opt-in) info messages, sent via a background queue.
+  unknown); while charging below an enabled battery limit, older than 15 min, and every poll within 8 % of it. `notify.py`: Discord webhook alerts and (opt-in) info messages, sent via a background queue.
 - `store.py`: SQLModel/SQLite persistence under the data dir (config, events, last command, status history,
   places, position fix, charge sessions, trips).
 - `api/`: FastAPI routers (`auth`, `status`, `automation`, `control`, `setup`, `places`, `history`); `/api/status`
