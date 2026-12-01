@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -61,10 +62,10 @@ def test_finish_login_without_start_raises():
         setup_flow.finish_login("x")
 
 
-def test_load_gateway_none_without_config():
-    assert setup_flow.load_gateway() is None
+def test_load_gateways_none_without_config():
+    assert setup_flow.load_gateways() is None
     store.save_psa({"refresh_token": "r"})  # psa but no vin
-    assert setup_flow.load_gateway() is None
+    assert setup_flow.load_gateways() is None
 
 
 def test_request_sms_on_stored_client_refreshes_access_token_first(monkeypatch):
@@ -134,7 +135,7 @@ def test_request_sms_persists_rotated_tokens(monkeypatch, post_ok):
     assert store.get_psa()["refresh_token"] == "rotated-refresh"
 
 
-def test_load_gateway_persists_tokens_rotated_by_start(monkeypatch):
+def test_load_gateways_persists_tokens_rotated_by_start(monkeypatch):
     from psacc.psa.RemoteClient import RemoteClient
 
     store.save_psa(STORED)
@@ -148,6 +149,21 @@ def test_load_gateway_persists_tokens_rotated_by_start(monkeypatch):
         return True
 
     monkeypatch.setattr(RemoteClient, "start", fake_start)
-    assert setup_flow.load_gateway() is not None
+    assert setup_flow.load_gateways() is not None
     saved = store.get_psa()
     assert (saved["refresh_token"], saved["remote_refresh_token"]) == ("rotated-refresh", "rotated-remote")
+
+
+def test_finish_login_stores_every_car_and_backfills_history(monkeypatch):
+    setup = fake_setup(monkeypatch)
+    setup.connect.return_value.vehicles_list = [MagicMock(vin="VF3A"), MagicMock(vin="VF3B")]
+    store.add_battery_sample("x", datetime(2026, 1, 1, tzinfo=timezone.utc), 50, False)
+    with store._session() as s:  # a row recorded before multi-car
+        s.add(store.BatterySampleRow(at=datetime(2026, 1, 2, tzinfo=timezone.utc), soc=60, charging=False))
+        s.commit()
+    monkeypatch.setattr(setup_flow, "get_oauth_code_headless", MagicMock(return_value="CODE"))
+    assert setup_flow.start_login("com.psa.mym.mypeugeot", "a@b.pt", "pw", "PT").ok
+    cfg = store.get_config()
+    assert (cfg.vin, cfg.vins) == ("VF3A", ["VF3A", "VF3B"])
+    since = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    assert [b.soc for b in store.battery_samples("VF3A", since)] == [60]

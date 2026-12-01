@@ -1,7 +1,11 @@
 import BarChartOutlined from '@mui/icons-material/BarChartOutlined'
 import BoltOutlined from '@mui/icons-material/BoltOutlined'
 import DirectionsCarFilled from '@mui/icons-material/DirectionsCarFilled'
+import ExpandMore from '@mui/icons-material/ExpandMore'
 import Refresh from '@mui/icons-material/Refresh'
+import ButtonBase from '@mui/material/ButtonBase'
+import Menu from '@mui/material/Menu'
+import MenuItem from '@mui/material/MenuItem'
 import CircularProgress from '@mui/material/CircularProgress'
 import IconButton from '@mui/material/IconButton'
 import DarkMode from '@mui/icons-material/DarkMode'
@@ -29,10 +33,11 @@ import ListItemIcon from '@mui/material/ListItemIcon'
 import ListItemText from '@mui/material/ListItemText'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { NavLink, useNavigate } from 'react-router'
-import { apiSend } from '../api'
+import { apiGet, apiSend, type CarSummary } from '../api'
+import { selectVin } from '../lib/car'
 import { useStatus } from '../useStatus'
 
 const NAV: { to: string; label: string; icon: ReactNode }[] = [
@@ -104,6 +109,46 @@ function ThemeToggle() {
   )
 }
 
+/** Car name; with more than one car on the PSA account it opens a menu to switch the car every page shows. */
+function CarPicker({ name, vin }: { name: string; vin?: string }) {
+  const qc = useQueryClient()
+  const cars = useQuery({ queryKey: ['cars'], queryFn: () => apiGet<CarSummary[]>('/api/cars'), staleTime: 60_000 })
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const list = cars.data ?? []
+  const label = (
+    <Typography title={vin} sx={{ fontWeight: 700, fontSize: 14, lineHeight: 1.3, textAlign: 'left' }}>
+      {name.replace(/-/g, '‑') /* non-breaking hyphen: wrap 'Peugeot e-2008' at the space only */}
+    </Typography>
+  )
+  if (list.length < 2) return label
+  const pick = (v: string) => {
+    setAnchor(null)
+    if (v === vin) return
+    selectVin(v)
+    void qc.resetQueries({ predicate: (q) => q.queryKey[0] !== 'auth' && q.queryKey[0] !== 'cars' }) // refetch for the new car
+  }
+  return (
+    <>
+      <ButtonBase
+        aria-label={`Carro: ${name}. Mudar de carro`}
+        aria-haspopup="menu"
+        onClick={(e) => setAnchor(e.currentTarget)}
+        sx={{ maxWidth: '100%', borderRadius: 1, justifyContent: 'flex-start', gap: 0.25 }}
+      >
+        {label}
+        <ExpandMore sx={{ fontSize: 18, color: 'text.secondary', flexShrink: 0 }} />
+      </ButtonBase>
+      <Menu anchorEl={anchor} open={anchor !== null} onClose={() => setAnchor(null)}>
+        {list.map((c) => (
+          <MenuItem key={c.vin} selected={c.vin === vin} onClick={() => pick(c.vin)}>
+            <ListItemText primary={c.name ?? c.vin} secondary={c.soc != null ? `${Math.round(c.soc)} %${c.charging ? ' · a carregar' : ''}` : undefined} />
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
+  )
+}
+
 /** The car at a glance, in one place: name, battery, range, charging state, data age, MQTT link, refresh. */
 function CarCard() {
   const { data } = useStatus()
@@ -119,10 +164,8 @@ function CarCard() {
           <DirectionsCarFilled fontSize="small" />
         </Box>
         <Box sx={{ minWidth: 0, flexGrow: 1 }}>
-          <Typography noWrap title={car?.vin} sx={{ fontWeight: 700, fontSize: 14, lineHeight: 1.3 }}>
-            {data?.car_name ?? 'O meu carro'}
-          </Typography>
-          <Typography variant="caption" component="div" noWrap sx={{ color: 'text.secondary', lineHeight: 1.3 }}>
+          <CarPicker name={data?.car_name ?? 'O meu carro'} vin={car?.vin} />
+          <Typography variant="caption" component="div" sx={{ color: 'text.secondary', lineHeight: 1.3 }}>
             {car ? [state, ageLabel(minutesAgo(car.at))].filter(Boolean).join(' · ') : data ? 'Sem dados do carro' : 'A atualizar…'}
           </Typography>
         </Box>

@@ -6,7 +6,7 @@ from typing import Literal
 
 from ..gateway import CarSnapshot
 from ..places import Where
-from ..store import AppConfig, Override
+from ..store import CarConfig, Override
 from ..tariff.model import Tariff
 from ..tariff.schedule import desired_mode, period_at
 
@@ -36,7 +36,7 @@ class Decision:
 
 def decide(
     now: datetime,
-    cfg: AppConfig,
+    cfg: CarConfig,
     tariff: Tariff,
     car: CarSnapshot,
     override: Override | None,

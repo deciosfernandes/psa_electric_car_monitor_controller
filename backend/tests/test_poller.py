@@ -322,7 +322,7 @@ def test_charging_below_limit_wakes_every_15_min_and_every_poll_near_it():
 @pytest.mark.parametrize("soc, limit_on", [(80.0, True), (75.0, False)])
 def test_charging_wakeups_only_with_limit_on_and_below_it(soc, limit_on):
     """At the limit the engine's own verification takes over; with the limit off there is nothing to enforce."""
-    store.save_config(store.get_config().model_copy(update={"battery_limit_enabled": limit_on}))
+    store.save_car_config(store.CarConfig(vin="FAKEVIN", battery_limit_enabled=limit_on))
     clock = Clock(THU_1200)
     poller, gateway, *_ = make(clock)
     at_clock(gateway, clock, soc=soc, charging=True, charge_status="InProgress")

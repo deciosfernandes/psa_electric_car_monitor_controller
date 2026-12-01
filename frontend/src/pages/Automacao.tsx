@@ -1,5 +1,8 @@
+import EuroOutlined from '@mui/icons-material/EuroOutlined'
+import HistoryOutlined from '@mui/icons-material/HistoryOutlined'
+import RuleOutlined from '@mui/icons-material/RuleOutlined'
+import ScheduleOutlined from '@mui/icons-material/ScheduleOutlined'
 import Alert from '@mui/material/Alert'
-import Badge from '@mui/material/Badge'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
@@ -31,10 +34,10 @@ interface Automation {
 }
 
 const TABS = [
-  { value: 'regras', label: 'Regras' },
-  { value: 'tarifario', label: 'Tarifário' },
-  { value: 'precos', label: 'Preços' },
-  { value: 'atividade', label: 'Atividade' },
+  { value: 'regras', label: 'Regras', icon: <RuleOutlined fontSize="small" /> },
+  { value: 'tarifario', label: 'Tarifário', icon: <ScheduleOutlined fontSize="small" /> },
+  { value: 'precos', label: 'Preços', icon: <EuroOutlined fontSize="small" /> },
+  { value: 'atividade', label: 'Atividade', icon: <HistoryOutlined fontSize="small" /> },
 ] as const
 type TabValue = (typeof TABS)[number]['value']
 
@@ -313,11 +316,14 @@ export default function Automacao() {
               value={x.value}
               id={`auto-tab-${x.value}`}
               aria-controls={`auto-panel-${x.value}`}
+              icon={x.icon}
+              iconPosition="start"
               label={
                 t.dirty && (x.value === 'tarifario' || x.value === 'precos') ? (
-                  <Badge color="warning" variant="dot" sx={{ '& .MuiBadge-badge': { right: -6 } }}>
-                    {x.label}
-                  </Badge>
+                  <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                    <span>{x.label}</span>
+                    <Box component="span" role="img" aria-label="alterações por guardar" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'warning.main' }} />
+                  </Box>
                 ) : (
                   x.label
                 )

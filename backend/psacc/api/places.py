@@ -7,7 +7,7 @@ from pydantic import BaseModel, ValidationError
 
 from .. import store
 from ..places import Place, fix_is_stale
-from . import to_json, unprocessable
+from . import require_car, selected_runtime, to_json, unprocessable
 
 router = APIRouter(prefix="/api/places")
 
@@ -52,11 +52,11 @@ def delete_place(place_id: int) -> dict:
 
 @router.post("/from-car")
 def place_from_car(body: FromCar, request: Request) -> dict:
-    fix = store.get_position_fix()
+    fix = require_car(request).get_position_fix()  # the selected car's position
     if fix is None:
         raise HTTPException(status_code=409, detail="Posição do carro desconhecida")
-    poller = request.app.state.poller
-    car = poller.latest() if poller is not None else None
+    rt = selected_runtime(request)
+    car = rt.poller.latest() if rt is not None else None
     if fix_is_stale(datetime.now(UTC), fix, car.mileage_km if car is not None else None):
         raise HTTPException(status_code=409, detail="Posição do carro desatualizada")
     try:

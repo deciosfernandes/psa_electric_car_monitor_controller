@@ -1,4 +1,5 @@
 // Types mirror backend/psacc/api/*.py (datetimes are ISO-8601 strings with offset).
+import { selectedVin } from './lib/car'
 
 export type PeriodType = 'vazio' | 'cheias' | 'ponta'
 export type Action = 'charge' | 'defer'
@@ -110,6 +111,15 @@ export interface BatterySample {
   charging: boolean
 }
 
+export interface CarSummary {
+  vin: string
+  name: string | null
+  soc: number | null
+  plugged: boolean | null
+  charging: boolean | null
+  default: boolean
+}
+
 export interface AuthState {
   configured: boolean
   logged_in: boolean
@@ -127,6 +137,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const headers: Record<string, string> = {}
   if (method !== 'GET') headers['X-PSACC'] = '1' // CSRF guard: required on every non-GET request
   if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const vin = selectedVin()
+  if (vin) headers['X-PSACC-VIN'] = vin // which car; the backend uses the default car without it
   const res = await fetch(path, {
     method,
     headers,

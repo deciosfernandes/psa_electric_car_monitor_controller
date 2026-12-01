@@ -7,9 +7,11 @@ from psacc import settings, store
 from psacc.automation.engine import RETRY_DELAYS_S, SETTLE_S, Engine
 from psacc.places import Place
 from psacc.settings import TZ
-from psacc.store import AppConfig, WorkEpisode
+from psacc.store import CarConfig, WorkEpisode
 from psacc.tariff.model import Season, Slot, Tariff
 from tests.fakes import FakeGateway, default_snapshot
+
+CAR = store.for_car("FAKEVIN")  # the fake gateway's car
 
 ALERT_DEFER = (
     "⚠️ PSACC: não consegui ativar a carga diferida (Fora do vazio (ponta)). "
@@ -107,7 +109,7 @@ def test_engine_enforces_on_startup():
     engine, gw, *_ = make()
     engine.tick()
     assert charge_calls(gw) == [("set_charge_mode", "defer", (0, 10))]
-    last = store.get_last_command()
+    last = CAR.get_last_command()
     assert (last.mode, last.verified, last.attempts) == ("defer", False, 1)
 
 
@@ -116,7 +118,7 @@ def test_no_repeat_command_when_already_verified():
     engine.tick()
     assert sched.delays == [60]
     engine.verify_now()
-    assert store.get_last_command().verified is True
+    assert CAR.get_last_command().verified is True
     assert "Fora do vazio (ponta) → diferido ligado" in messages("action")
     engine.tick()
     engine.tick()
@@ -167,8 +169,8 @@ def test_success_after_retry_resets_episode():
     engine.verify_now()  # still charging -> attempt 2 succeeds
     assert sched.delays == [60, 60]
     engine.verify_now()
-    assert store.get_last_command().verified is True
-    assert store.get_last_command().attempts == 2
+    assert CAR.get_last_command().verified is True
+    assert CAR.get_last_command().attempts == 2
     assert notifier.alerts == []
 
     # an exhausted episode alerts; a later success resets it so the next failure episode alerts again
@@ -182,8 +184,8 @@ def test_success_after_retry_resets_episode():
     gw.apply_effect = True
     engine.tick()
     engine.verify_now()
-    assert store.get_last_command().verified is True
-    assert store.get_last_command().alerted is False
+    assert CAR.get_last_command().verified is True
+    assert CAR.get_last_command().alerted is False
     gw.apply_effect = False
     gw.snap = snap(plugged=True, charging=True, charge_status="InProgress", soc=50.0)
     gw.fail_next = 3
@@ -204,26 +206,26 @@ def test_plug_in_during_cheias_defers():
     gw.snap = snap(plugged=False, charging=False, charge_status="Disconnected")
     engine.on_status(gw.snap)
     assert "Cabo desligado" in messages()
-    assert len(store.battery_samples(datetime(2000, 1, 1, tzinfo=UTC))) == 3
+    assert len(CAR.battery_samples(datetime(2000, 1, 1, tzinfo=UTC))) == 3
 
 
 def test_manual_charge_then_limit():
     engine, gw, notifier, sched, clock = make(car=snap(plugged=True, charging=False, soc=70.0), apply_effect=True)
     engine.manual_charge()
-    assert store.get_override().reason == "manual"
+    assert CAR.get_override().reason == "manual"
     assert "Carga manual iniciada" in messages()
     assert charge_calls(gw) == [("set_charge_mode", "charge", (0, 10))]
     engine.verify_now()
-    assert store.get_last_command().verified is True
+    assert CAR.get_last_command().verified is True
     assert "Carga manual ativa → diferido desligado" in messages("action")
 
     clock.now = thu(20)
     gw.snap = dataclasses.replace(gw.snap, soc=80.0)
     engine.tick()
     assert charge_calls(gw)[-1] == ("set_charge_mode", "defer", (0, 10))
-    assert store.get_override() is None
+    assert CAR.get_override() is None
     engine.verify_now()
-    assert store.get_last_command().verified is True
+    assert CAR.get_last_command().verified is True
 
 
 def test_cancel_override_returns_to_automation():
@@ -231,7 +233,7 @@ def test_cancel_override_returns_to_automation():
     engine.manual_charge()
     engine.verify_now()
     engine.cancel_override()
-    assert store.get_override() is None
+    assert CAR.get_override() is None
     assert charge_calls(gw)[-1] == ("set_charge_mode", "defer", (0, 10))
 
 
@@ -279,7 +281,7 @@ def test_charge_resent_when_car_not_charging_long_after_command():
     engine, gw, notifier, sched, clock = make(
         car=snap(plugged=True, charging=False, soc=50.0), at=datetime(2026, 11, 13, 1, 0, tzinfo=TZ)
     )
-    store.set_last_command(
+    CAR.set_last_command(
         store.LastCommand(mode="charge", at=clock.now - timedelta(seconds=120), verified=True, attempts=1)
     )
     engine.tick()
@@ -294,7 +296,7 @@ def test_finished_counts_as_charge_success_and_needs_no_resend():
     engine, gw, notifier, *_ = make(car=car, at=datetime(2026, 11, 13, 1, 0, tzinfo=TZ))
     engine.tick()
     engine.verify_now()
-    assert store.get_last_command().verified is True
+    assert CAR.get_last_command().verified is True
     engine.tick()
     assert len(charge_calls(gw)) == 1
 
@@ -330,7 +332,7 @@ def test_no_vazio_window_soon_falls_back_to_midnight():
 
 
 def test_automation_off_does_nothing():
-    store.save_config(AppConfig(automation_enabled=False))
+    CAR.save_car_config(CarConfig(vin="FAKEVIN", automation_enabled=False))
     engine, gw, *_ = make()
     engine.tick()
     assert charge_calls(gw) == []
@@ -391,18 +393,18 @@ def test_store_failure_mid_step_does_not_block_later_ticks(monkeypatch):
 
 def test_unplug_clears_override_even_with_automation_off():
     engine, gw, *_ = make(car=snap(plugged=True, charging=False, soc=70.0))
-    store.set_override(store.Override(started_at=thu(18), reason="manual"))
-    store.save_config(AppConfig(automation_enabled=False))
+    CAR.set_override(store.Override(started_at=thu(18), reason="manual"))
+    CAR.save_car_config(CarConfig(vin="FAKEVIN", automation_enabled=False))
     engine.on_status(snap(plugged=False, charging=False, charge_status="Disconnected"))
-    assert store.get_override() is None
+    assert CAR.get_override() is None
     assert "Carga manual cancelada (cabo desligado)" in messages()
 
 
 def test_manual_charge_with_automation_off_sends_once_without_override():
-    store.save_config(AppConfig(automation_enabled=False))
+    CAR.save_car_config(CarConfig(vin="FAKEVIN", automation_enabled=False))
     engine, gw, notifier, sched, _ = make(car=snap(plugged=True, charging=False, soc=70.0))
     engine.manual_charge()
-    assert store.get_override() is None
+    assert CAR.get_override() is None
     assert "Carga manual iniciada (automação desligada)" in messages()
     assert charge_calls(gw) == [("set_charge_mode", "charge", (0, 10))]
     engine.tick()  # "Automação desligada" must not cancel the manual round
@@ -411,7 +413,7 @@ def test_manual_charge_with_automation_off_sends_once_without_override():
     assert len(charge_calls(gw)) == 2
     gw.snap = dataclasses.replace(gw.snap, charging=True, charge_status="InProgress")
     engine.verify_now()
-    assert store.get_last_command().verified is True
+    assert CAR.get_last_command().verified is True
     assert "Carga manual → diferido desligado" in messages("action")
     engine.tick()
     assert len(charge_calls(gw)) == 2
@@ -420,7 +422,7 @@ def test_manual_charge_with_automation_off_sends_once_without_override():
 def test_manual_charge_refused_when_unplugged():
     engine, gw, *_ = make(car=snap(plugged=False, charging=False, charge_status="Disconnected"))
     engine.manual_charge()
-    assert store.get_override() is None
+    assert CAR.get_override() is None
     assert "Carga manual ignorada: cabo desligado" in messages()
     assert charge_calls(gw) == []
 
@@ -444,27 +446,27 @@ def test_closed_engine_is_inert():
     engine.verify_now()
     assert gw.calls == []
     assert sched.scheduled == []
-    assert store.get_override() is None
+    assert CAR.get_override() is None
 
 
 def test_verified_defer_resent_when_program_hour_changes():
     engine, gw, notifier, sched, clock = make(car=snap(plugged=True, charging=False, soc=50.0), apply_effect=True)
     engine.tick()
     engine.verify_now()
-    last = store.get_last_command()
+    last = CAR.get_last_command()
     assert (last.mode, last.verified, last.program_hour) == ("defer", True, (0, 10))
     engine.tick()
     assert len(charge_calls(gw)) == 1  # same program hour: nothing to do
-    store.save_config(AppConfig(offset_min=25))  # next vazio start moves to 00h25
+    CAR.save_car_config(CarConfig(vin="FAKEVIN", offset_min=25))  # next vazio start moves to 00h25
     engine.tick()
     assert charge_calls(gw)[-1] == ("set_charge_mode", "defer", (0, 25))
     engine.verify_now()
-    assert store.get_last_command().program_hour == (0, 25)
+    assert CAR.get_last_command().program_hour == (0, 25)
 
 
 def test_defer_without_stored_program_hour_is_resent():
     engine, gw, *_ = make(car=snap(plugged=True, charging=False, soc=50.0))
-    store.set_last_command(store.LastCommand(mode="defer", at=thu(18), verified=True, attempts=1))
+    CAR.set_last_command(store.LastCommand(mode="defer", at=thu(18), verified=True, attempts=1))
     engine.tick()
     assert charge_calls(gw) == [("set_charge_mode", "defer", (0, 10))]
 
@@ -505,7 +507,7 @@ def test_replug_forces_defer_even_after_verified_defer():
     engine, gw, notifier, sched, clock = make(car=snap(plugged=True, charging=False, soc=50.0), apply_effect=True)
     engine.on_status(gw.snap)
     engine.verify_now()
-    assert store.get_last_command().verified is True
+    assert CAR.get_last_command().verified is True
     gw.snap = snap(plugged=False, charging=False, charge_status="Disconnected")
     engine.on_status(gw.snap)
     assert len(charge_calls(gw)) == 1  # unplugged: nothing sent
@@ -545,7 +547,7 @@ def test_verification_wakes_settles_and_rereads_before_judging():
     engine.verify_now()
     assert waits == [SETTLE_S] and SETTLE_S == 20
     assert gw.reads == [True, False]  # wakeup read, then the settled re-read that is judged
-    assert store.get_last_command().verified is True
+    assert CAR.get_last_command().verified is True
     assert len(charge_calls(gw)) == 1
 
 
@@ -556,7 +558,7 @@ def test_verification_abandoned_when_closing_during_settle():
     gw.reads.clear()
     engine.verify_now()
     assert gw.reads == [True]  # no judgement on the unsettled read, no retry
-    assert store.get_last_command().verified is False
+    assert CAR.get_last_command().verified is False
     assert len(charge_calls(gw)) == 1
 
 
@@ -591,13 +593,13 @@ def test_engine_persists_fix_and_exposes_where():
     engine, gw, *_ = make(car=at_place(HOME, plugged=True, charging=False))
     assert engine.last_where is None
     engine.on_status(gw.snap)
-    assert store.get_position_fix().at == THU.astimezone(UTC)
-    assert store.get_position_fix().mileage_km == gw.snap.mileage_km
+    assert CAR.get_position_fix().at == THU.astimezone(UTC)
+    assert CAR.get_position_fix().mileage_km == gw.snap.mileage_km
     assert engine.last_where == "home" and engine.last_place.name == "Casa"
     gw.snap = at_place(OTHER, minutes=30, plugged=True, charging=False)
     engine.tick()
     assert (engine.last_where, engine.last_place) == ("other", None)
-    assert (store.get_position_fix().lat, store.get_position_fix().lon) == OTHER
+    assert (CAR.get_position_fix().lat, CAR.get_position_fix().lon) == OTHER
 
 
 def test_work_charge_once_per_episode():
@@ -608,7 +610,7 @@ def test_work_charge_once_per_episode():
     assert "Carga no Trabalho iniciada" in messages("info")
     engine.on_status(gw.snap)  # same episode: nothing more, the round is being verified
     engine.verify_now()
-    assert store.get_last_command().verified is True
+    assert CAR.get_last_command().verified is True
     gw.snap = dataclasses.replace(gw.snap, charging=False, charge_status="Stopped")  # e.g. stopped from the car
     clock.now = thu(21)
     engine.on_status(gw.snap)
@@ -645,9 +647,9 @@ def test_work_episode_survives_restart():
 def test_work_charge_ignores_verified_charge_and_override():
     add_work()
     engine, gw, *_ = make(car=at_place(WORK, plugged=True, charging=True, charge_status="InProgress"))
-    store.set_override(store.Override(started_at=thu(18), reason="manual"))
+    CAR.set_override(store.Override(started_at=thu(18), reason="manual"))
     # a recent verified charge (e.g. from Casa) would stop the Plan 1 rules from re-sending
-    store.set_last_command(store.LastCommand(mode="charge", at=thu(18, 59), verified=True, attempts=1))
+    CAR.set_last_command(store.LastCommand(mode="charge", at=thu(18, 59), verified=True, attempts=1))
     engine.on_status(gw.snap)
     assert charge_calls(gw) == [("set_charge_mode", "charge", (0, 10))]
 
@@ -668,8 +670,8 @@ def test_tariff_defer_never_sent_outside_home():
     """Outside Casa, defer is NEVER sent for tariff reasons; below the limit, nothing is deferred."""
     add_work()
     for latlon in (OTHER, WORK):
-        store.set_position_fix(None)
-        store.set_work_episode(WorkEpisode(charge_sent_at=datetime.now(UTC)))  # work charge already done
+        CAR.set_position_fix(None)
+        CAR.set_work_episode(WorkEpisode(charge_sent_at=datetime.now(UTC)))  # work charge already done
         engine, gw, *_ = make(car=at_place(latlon, plugged=True, charging=True, charge_status="InProgress", soc=50.0))
         engine.on_status(gw.snap)
         engine.verify_now()
@@ -681,9 +683,9 @@ def test_limit_defer_outside_home_sent_and_verified():
     """Outside Casa, defer IS sent to enforce the battery limit when charging at or above the limit."""
     add_work()
     for latlon in (OTHER, WORK):
-        store.set_position_fix(None)
-        store.set_work_episode(None)
-        store.set_last_command(None)
+        CAR.set_position_fix(None)
+        CAR.set_work_episode(None)
+        CAR.set_last_command(None)
         car = at_place(latlon, plugged=True, charging=True, charge_status="InProgress", soc=95.0)
         engine, gw, notifier, *_ = make(car=car)
         engine.on_status(gw.snap)
@@ -691,7 +693,7 @@ def test_limit_defer_outside_home_sent_and_verified():
         # car stops charging: verification succeeds
         gw.snap = dataclasses.replace(gw.snap, charging=False, charge_status="Stopped")
         engine.verify_now()
-        assert store.get_last_command().verified is True
+        assert CAR.get_last_command().verified is True
         assert "Limite de 80 % atingido → diferido ligado" in messages("action")
         # subsequent tick with car stopped does not send another defer
         engine.tick()
@@ -701,8 +703,8 @@ def test_limit_defer_outside_home_sent_and_verified():
 def test_limit_defer_at_work_not_cancelled_by_not_home_guard_and_alerts_on_failure():
     """A limit defer round away from Casa must not be cancelled by the not-home guard, and alerts on failure."""
     add_work()
-    store.set_position_fix(None)
-    store.set_work_episode(None)
+    CAR.set_position_fix(None)
+    CAR.set_work_episode(None)
     car = at_place(WORK, plugged=True, charging=True, charge_status="InProgress", soc=95.0)
     engine, gw, notifier, *_ = make(car=car)
     gw.fail_next = 3
@@ -720,8 +722,8 @@ def test_limit_defer_at_work_not_cancelled_by_not_home_guard_and_alerts_on_failu
 def test_limit_defer_retry_when_car_keeps_charging():
     """If the car keeps charging after attempt 1, the limit defer is retried (not dropped) and succeeds when applied."""
     add_work()
-    store.set_position_fix(None)
-    store.set_work_episode(None)
+    CAR.set_position_fix(None)
+    CAR.set_work_episode(None)
     engine, gw, *_ = make(car=at_place(WORK, plugged=True, charging=True, charge_status="InProgress", soc=95.0))
     engine.on_status(gw.snap)
     assert len([c for c in charge_calls(gw) if c[1] == "defer"]) == 1
@@ -733,30 +735,30 @@ def test_limit_defer_retry_when_car_keeps_charging():
     # car now stopped charging -> attempt 2 verified
     gw.snap = dataclasses.replace(gw.snap, charging=False, charge_status="Stopped")
     engine.verify_now()
-    assert store.get_last_command().verified is True
-    assert store.get_last_command().attempts == 2
+    assert CAR.get_last_command().verified is True
+    assert CAR.get_last_command().attempts == 2
     assert "Limite de 80 % atingido → diferido ligado" in messages("action")
 
 
 def test_no_second_work_charge_after_limit_stop():
     """After stopping at the limit at Trabalho, no second work charge is sent in the same episode."""
     add_work()
-    store.set_position_fix(None)
-    store.set_work_episode(None)
+    CAR.set_position_fix(None)
+    CAR.set_work_episode(None)
     engine, gw, *_ = make(car=at_place(WORK, plugged=True, charging=False, soc=70.0))
     # 1. plugs in at work below limit: work charge sent
     engine.on_status(gw.snap)
     assert [c[1] for c in charge_calls(gw)] == ["charge"]
     gw.snap = dataclasses.replace(gw.snap, charging=True, charge_status="InProgress")
     engine.verify_now()
-    assert store.get_last_command().verified is True
+    assert CAR.get_last_command().verified is True
     # 2. charges up to 80%: limit defer sent
     gw.snap = dataclasses.replace(gw.snap, soc=80.0)
     engine.on_status(gw.snap)
     assert [c[1] for c in charge_calls(gw)] == ["charge", "defer"]
     gw.snap = dataclasses.replace(gw.snap, charging=False, charge_status="Stopped")
     engine.verify_now()
-    assert store.get_last_command().verified is True
+    assert CAR.get_last_command().verified is True
     # 3. car remains plugged at work: no second work charge sent
     engine.tick()
     engine.on_status(gw.snap)
@@ -766,7 +768,7 @@ def test_no_second_work_charge_after_limit_stop():
 def test_limit_defer_enforced_when_automation_disabled():
     """Limit applies even when tariff automation is disabled."""
     add_work()
-    store.save_config(AppConfig(automation_enabled=False))
+    CAR.save_car_config(CarConfig(vin="FAKEVIN", automation_enabled=False))
     engine, gw, *_ = make(car=at_place(WORK, plugged=True, charging=True, charge_status="InProgress", soc=85.0))
     engine.on_status(gw.snap)
     assert [c for c in charge_calls(gw) if c[1] == "defer"] == [("set_charge_mode", "defer", (0, 10))]
@@ -780,7 +782,7 @@ def test_no_command_without_home_place_or_position():
     assert engine.last_where == "unset" and charge_calls(gw) == []
     store.save_place(Place(name="Casa", kind="home", lat=HOME[0], lon=HOME[1]))
     gw.snap = snap(latitude=None, longitude=None, position_at=None)
-    store.set_position_fix(None)
+    CAR.set_position_fix(None)
     engine.tick()
     assert engine.last_where == "unknown" and charge_calls(gw) == []
 
@@ -814,7 +816,7 @@ def test_work_episode_kept_when_home_place_recreated():
     home = next(p for p in store.list_places() if p.kind == "home")
     store.delete_place(home.id)
     engine.tick()
-    assert engine.last_where == "unset" and store.get_work_episode() is not None
+    assert engine.last_where == "unset" and CAR.get_work_episode() is not None
     store.save_place(Place(name="Casa", kind="home", lat=HOME[0], lon=HOME[1]))
     engine.tick()
     assert len(charge_calls(gw)) == 1
@@ -838,19 +840,19 @@ def test_engine_records_one_health_sample_per_day():
     engine.on_status(gw.snap)
     gw.snap = snap(at=thu(19, 30), battery_health=92.5)
     engine.on_status(gw.snap)
-    assert store.health_samples() == [(thu(19).astimezone(TZ).date(), 92.5)]
+    assert CAR.health_samples() == [(thu(19).astimezone(TZ).date(), 92.5)]
 
 
 def test_engine_records_charge_session_with_location():
     first = snap(plugged=True, charging=True, charge_status="InProgress", soc=50.0, energy_at=thu(19))
     engine, *_ = make(first)
     engine.on_status(first)
-    sessions = store.charge_sessions(10)
+    sessions = CAR.charge_sessions(10)
     assert len(sessions) == 1 and sessions[0].place_kind == engine.last_where
-    assert sessions[0].partial is True and len(store.charge_samples(sessions[0].id)) == 1
+    assert sessions[0].partial is True and len(CAR.charge_samples(sessions[0].id)) == 1
     engine.on_status(dataclasses.replace(first, energy_at=thu(19, 10), soc=52.0))
-    assert len(store.charge_samples(sessions[0].id)) == 2
-    assert store.charge_sessions(10)[0].soc_end == 52.0
+    assert len(CAR.charge_samples(sessions[0].id)) == 2
+    assert CAR.charge_sessions(10)[0].soc_end == 52.0
 
 
 def test_engine_charge_cost_covers_whole_session_and_keeps_price_override():
@@ -859,16 +861,16 @@ def test_engine_charge_cost_covers_whole_session_and_keeps_price_override():
     first = snap(plugged=True, charging=True, charge_status="InProgress", soc=50.0, energy_at=thu(19))
     engine, *_ = make(first)
     engine.on_status(first)
-    sid = store.charge_sessions(10)[0].id
-    store.set_session_price(sid, 0.5)
+    sid = CAR.charge_sessions(10)[0].id
+    CAR.set_session_price(sid, 0.5)
     engine.on_status(dataclasses.replace(first, energy_at=thu(19, 10), soc=52.0))
-    assert store.get_charge_session(sid).price_override_eur_kwh == 0.5
+    assert CAR.get_charge_session(sid).price_override_eur_kwh == 0.5
     for i, mins in enumerate((20, 30)):  # charge finished between polls: soc gained on the first stop snapshot
         engine.on_status(dataclasses.replace(first, energy_at=thu(19, mins), soc=55.0, charging=False))
-    done = store.get_charge_session(sid)
+    done = CAR.get_charge_session(sid)
     assert done.ended_at is not None and done.soc_end == 55.0
     assert done.kwh == session_kwh(50, 55, 46) and done.cost_eur == pytest.approx(done.kwh * 0.5)
-    assert store.charge_samples(sid)[-1].soc == 55.0
+    assert CAR.charge_samples(sid)[-1].soc == 55.0
 
 
 def test_engine_records_trip_and_survives_trip_store_failure(monkeypatch):
@@ -877,7 +879,7 @@ def test_engine_records_trip_and_survives_trip_store_failure(monkeypatch):
     engine.on_status(base)
     engine.on_status(dataclasses.replace(base, at=thu(19, 20), mileage_km=1010.0, soc=75.0))
     engine.on_status(dataclasses.replace(base, at=thu(19, 40), mileage_km=1010.0, soc=75.0))
-    assert [t.km for t in store.trips(10)] == [10.0]
+    assert [t.km for t in CAR.trips(10)] == [10.0]
 
     def boom(_):
         raise RuntimeError("db")
@@ -928,7 +930,7 @@ def test_health_sample_stored_under_azores_date():
     engine.on_status(gw.snap)
     gw.snap = snap(battery_health=92.0, at=late + timedelta(hours=1))  # 00:30 on 13/11 in the Azores
     engine.on_status(gw.snap)
-    assert store.health_samples() == [(date(2026, 11, 12), 93.0), (date(2026, 11, 13), 92.0)]
+    assert CAR.health_samples() == [(date(2026, 11, 12), 93.0), (date(2026, 11, 13), 92.0)]
 
 
 def test_arriving_at_work_logs_work_specific_pause_text():

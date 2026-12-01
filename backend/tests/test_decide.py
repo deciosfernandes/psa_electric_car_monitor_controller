@@ -3,10 +3,10 @@ from datetime import UTC, datetime
 from psacc.automation.decide import Decision, decide
 from psacc.gateway import CarSnapshot
 from psacc.settings import TZ
-from psacc.store import AppConfig, Override
+from psacc.store import CarConfig, Override
 from psacc.tariff.presets import EDA_TRI_SEMANAL
 
-CFG = AppConfig()
+CFG = CarConfig(vin="V")
 OVR = Override(started_at=datetime(2026, 11, 12, 18, 0, tzinfo=UTC), reason="manual")
 
 
@@ -27,7 +27,7 @@ def run(now, c=None, cfg=CFG, override=None):
 
 
 def test_disabled():
-    assert run(at(1), cfg=AppConfig(automation_enabled=False)) == Decision(None, "Automação desligada")
+    assert run(at(1), cfg=CarConfig(vin="V", automation_enabled=False)) == Decision(None, "Automação desligada")
 
 
 def test_decide_returns_none_on_unknown_soc():
@@ -117,7 +117,7 @@ def test_decide_limit_outside_home_ends_manual_override():
 
 
 def test_decide_limit_enforced_even_when_automation_off():
-    off = AppConfig(automation_enabled=False)
+    off = CarConfig(vin="V", automation_enabled=False)
     # limit applies everywhere while charging, even with the tariff automation switch off
     for where in ("home", "work", "other", "unknown", "unset"):
         assert run_at(where, c=car(soc=95, charging=True), cfg=off) == LIMIT_DEFER, where
@@ -127,7 +127,7 @@ def test_decide_limit_enforced_even_when_automation_off():
 
 
 def test_decide_limit_disabled_when_limit_switch_off():
-    no_limit = AppConfig(battery_limit_enabled=False)
+    no_limit = CarConfig(vin="V", battery_limit_enabled=False)
     # at Casa in vazio it charges up to 100%
     assert run(at(1), car(soc=95), cfg=no_limit) == Decision("charge", "Período de vazio")
     # at Casa in ponta it defers for tariff, not for battery limit (limit is None)
@@ -136,7 +136,7 @@ def test_decide_limit_disabled_when_limit_switch_off():
     # at work work charge is sent even above 80%
     assert run_at("work", c=car(soc=95), cfg=no_limit) == Decision("charge", "Carga no Trabalho")
     # when both switches are off, nothing is enforced
-    both_off = AppConfig(automation_enabled=False, battery_limit_enabled=False)
+    both_off = CarConfig(vin="V", automation_enabled=False, battery_limit_enabled=False)
     for where in ("home", "work", "other"):
         assert run_at(where, c=car(soc=95, charging=True), cfg=both_off) == Decision(None, "Automação desligada"), where
 

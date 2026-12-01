@@ -70,8 +70,12 @@ class Poller:
         wait: Callable[[float], bool] | None = None,
         save_tokens: Callable[[], None] | None = None,
         settle_s: float = SETTLE_S,
+        health_alerts: bool = True,
+        cars: store.CarStore | None = None,
     ):
         self.gateway = gateway
+        self.cars = cars or store.for_car(gateway.vin)
+        self.health_alerts = health_alerts  # PSA auth/MQTT are account-wide: only the default car's poller alerts
         self.engine = engine
         self.notifier = notifier
         self._clock = clock
@@ -120,8 +124,9 @@ class Poller:
             logger.exception("car snapshot failed")
         if self._stop.is_set():
             return  # stopped (replaced) while fetching: its gateway, engine and tokens are no longer current
-        self._guard(self._check_auth, auth_error)
-        self._guard(self._check_mqtt, now)
+        if self.health_alerts:
+            self._guard(self._check_auth, auth_error)
+            self._guard(self._check_mqtt, now)
         if snap is not None:
             self._discard_pushed()
             self._guard(self._handle, snap)
@@ -142,7 +147,8 @@ class Poller:
 
     def _events(self, now: datetime) -> list:
         try:
-            return planned_events(store.get_tariff(), store.get_config().offset_min, now - WAKE_AFTER_EVENT, days=2)
+            offset = self.cars.get_car_config().offset_min
+            return planned_events(store.get_tariff(), offset, now - WAKE_AFTER_EVENT, days=2)
         except Exception:
             logger.exception("planned events unavailable")
             return []
@@ -169,11 +175,10 @@ class Poller:
         snapshot_stale = latest is None or now - rest_at >= stale_after
         return snapshot_stale and (self._last_wakeup is None or now - self._last_wakeup >= stale_after)
 
-    @staticmethod
-    def _stale_after(latest: CarSnapshot | None) -> timedelta:
+    def _stale_after(self, latest: CarSnapshot | None) -> timedelta:
         """Charging below an enabled battery limit: read the car often enough to catch the limit (an hourly read
         jumps ~16-24 % at 7-11 kW), every poll once close to it. Otherwise hourly."""
-        cfg = store.get_config()
+        cfg = self.cars.get_car_config()
         if latest is None or latest.charging is not True or latest.soc is None or not cfg.battery_limit_enabled:
             return STALE_AFTER
         if latest.soc >= cfg.battery_limit:
@@ -265,7 +270,7 @@ class Poller:
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="poller", daemon=True)
+        self._thread = threading.Thread(target=self._run, name=f"poller-{self.cars.vin}", daemon=True)
         self._thread.start()
 
     def stop(self, timeout: float = 5) -> None:

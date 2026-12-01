@@ -7,6 +7,8 @@ from psacc.history.trips import TripDetector
 from psacc.places import Place
 from tests.fakes import default_snapshot
 
+CAR = store.for_car("FAKEVIN")
+
 T0 = datetime(2026, 11, 12, 8, 0, tzinfo=UTC)
 HOME = Place(id=1, name="Casa", kind="home", lat=1.0, lon=1.0)
 WORK = Place(id=2, name="Trabalho", kind="work", lat=2.0, lon=2.0)
@@ -115,11 +117,11 @@ def test_stale_and_unknown_odometer_ignored():
 def test_store_trips_roundtrip():
     d = TripDetector(46)
     t = run(d, [(snap(0, 1000), "home", HOME), (snap(20, 1010), "work", WORK), (snap(40, 1010), "work", WORK)])[0]
-    saved = store.save_trip(t)
+    saved = CAR.save_trip(t)
     assert saved.id is not None
-    got = store.trips(10)
+    got = CAR.trips(10)
     assert len(got) == 1 and got[0].km == 10 and got[0].departed_at == T0
-    assert store.trips(10, offset=1) == []
+    assert CAR.trips(10, offset=1) == []
 
 
 def test_mqtt_updates_during_drive_do_not_close_trip():

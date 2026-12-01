@@ -99,8 +99,10 @@ class Engine:
         verify_delay_s: int = 60,
         scheduler: Scheduler = start_timer,
         wait: Callable[[float], bool] | None = None,
+        cars: store.CarStore | None = None,
     ):
         self.gateway = gateway
+        self.cars = cars or store.for_car(gateway.vin)  # this car's state and history
         self.notifier = notifier
         self._clock = clock
         self.verify_delay_s = verify_delay_s
@@ -151,16 +153,16 @@ class Engine:
             try:
                 car = self._snapshot(refresh=False)
                 if car is not None and car.plugged is False:
-                    store.log_activity("info", "Carga manual ignorada: cabo desligado", at=self._clock())
+                    self.cars.log_activity("info", "Carga manual ignorada: cabo desligado", at=self._clock())
                     return
-                if not store.get_config().automation_enabled:
+                if not self.cars.get_car_config().automation_enabled:
                     # no override: nothing would ever end it; just send "charge" once, verified and retried
-                    store.log_activity("info", "Carga manual iniciada (automação desligada)", at=self._clock())
+                    self.cars.log_activity("info", "Carga manual iniciada (automação desligada)", at=self._clock())
                     self._cancel_round()
-                    self._start_round(Decision("charge", "Carga manual"), store.get_last_command(), manual=True)
+                    self._start_round(Decision("charge", "Carga manual"), self.cars.get_last_command(), manual=True)
                     return
-                store.set_override(Override(started_at=self._clock(), reason="manual"))
-                store.log_activity("info", "Carga manual iniciada", at=self._clock())
+                self.cars.set_override(Override(started_at=self._clock(), reason="manual"))
+                self.cars.log_activity("info", "Carga manual iniciada", at=self._clock())
                 if car is not None:
                     self._evaluate(car)
                     return
@@ -174,10 +176,10 @@ class Engine:
             if self._closed:
                 return
             try:
-                if store.get_override() is None:
+                if self.cars.get_override() is None:
                     return
-                store.set_override(None)
-                store.log_activity("info", "Carga manual cancelada", at=self._clock())
+                self.cars.set_override(None)
+                self.cars.log_activity("info", "Carga manual cancelada", at=self._clock())
             except Exception:
                 logger.exception("could not cancel manual charge")
                 return
@@ -228,13 +230,13 @@ class Engine:
 
     def _record_status(self, snap: CarSnapshot) -> None:
         if snap.soc is not None:
-            store.add_battery_sample(snap.at, snap.soc, bool(snap.charging))
+            self.cars.add_battery_sample(snap.at, snap.soc, bool(snap.charging))
         if snap.battery_health is not None:
-            store.add_health_sample(snap.at.astimezone(TZ).date(), snap.battery_health)
+            self.cars.add_health_sample(snap.at.astimezone(TZ).date(), snap.battery_health)
         if snap.plugged is None:
             return
         if self._plugged is not None and snap.plugged != self._plugged:
-            store.log_activity("info", "Cabo ligado" if snap.plugged else "Cabo desligado", at=self._clock())
+            self.cars.log_activity("info", "Cabo ligado" if snap.plugged else "Cabo desligado", at=self._clock())
             self._replugged = snap.plugged
         self._plugged = snap.plugged
 
@@ -244,7 +246,7 @@ class Engine:
             if self.last_where is None:
                 return
             if self._charges is None:
-                self._charges = ChargeDetector(store.open_charge_session())
+                self._charges = ChargeDetector(self.cars.open_charge_session())
             for ev in self._charges.feed(snap, self.last_where, self.last_place):
                 self._persist_charge(ev)
         except Exception:
@@ -256,43 +258,42 @@ class Engine:
             if self.last_where is None:
                 return
             if self._trips is None:
-                self._trips = TripDetector(store.get_config().battery_capacity_kwh)
-            self._trips.capacity = store.get_config().battery_capacity_kwh  # editable setting
+                self._trips = TripDetector(self.cars.get_car_config().battery_capacity_kwh)
+            self._trips.capacity = self.cars.get_car_config().battery_capacity_kwh  # editable setting
             trip = self._trips.feed(snap, self.last_where, self.last_place)
             if trip is not None:
-                store.save_trip(trip)
+                self.cars.save_trip(trip)
         except Exception:
             logger.exception("trip recording failed")
 
-    @staticmethod
-    def _persist_charge(ev: ChargeEvent) -> None:
+    def _persist_charge(self, ev: ChargeEvent) -> None:
         s = ev.session
         if ev.kind == "start":
-            s.id = store.save_charge_session(s).id
+            s.id = self.cars.save_charge_session(s).id
         if ev.sample is not None and s.id is not None:
-            store.add_charge_sample(s.id, ev.sample.at, ev.sample.soc, ev.sample.rate_kmh)
+            self.cars.add_charge_sample(s.id, ev.sample.at, ev.sample.soc, ev.sample.rate_kmh)
         if ev.kind != "start" and s.id is not None:
-            stored = store.get_charge_session(s.id)  # the user may have set a price since the session opened
+            stored = self.cars.get_charge_session(s.id)  # the user may have set a price since the session opened
             s.price_override_eur_kwh = stored.price_override_eur_kwh if stored else None
             s.place_price_eur_kwh = stored.place_price_eur_kwh if stored else None  # survives a deleted place
-            store.save_charge_session(store.refresh_session_cost(s))
+            self.cars.save_charge_session(self.cars.refresh_session_cost(s))
 
     def _evaluate(self, car: CarSnapshot) -> None:
         # a re-plug forces one command on this evaluation only, also when it returns early (no lingering resend)
         replugged, self._replugged = self._replugged, False
         now = self._clock()
-        cfg = store.get_config()
-        override = store.get_override()
+        cfg = self.cars.get_car_config()
+        override = self.cars.get_override()
         if car.plugged is False and override is not None:
-            store.set_override(None)
-            store.log_activity("info", "Carga manual cancelada (cabo desligado)", at=now)
+            self.cars.set_override(None)
+            self.cars.log_activity("info", "Carga manual cancelada (cabo desligado)", at=now)
             override = None
         where = self._locate(car, now)
         work_charge_sent = self._work_charge_sent(car, where)
         decision = decide(now, cfg, store.get_tariff(), car, override, where, work_charge_sent,
                           self.last_place.name if self.last_place else None)
         if decision.clear_override and override is not None:
-            store.set_override(None)
+            self.cars.set_override(None)
         if self._round is not None and self._round.timer is None:
             # a round always has an armed timer between steps; without one it died mid-step
             logger.warning("dropping %s round left without a timer", self._round.mode)
@@ -313,47 +314,47 @@ class Engine:
             if self._round.mode == decision.mode:
                 if work:  # a charge already being enforced counts as this episode's work charge
                     self._round.work = True
-                    store.set_work_episode(WorkEpisode(charge_sent_at=now))
+                    self.cars.set_work_episode(WorkEpisode(charge_sent_at=now))
                 return  # already being enforced
             self._cancel_round()
-        last = store.get_last_command()
+        last = self.cars.get_last_command()
         # at Trabalho the charge is sent once per episode even if a charge was verified before (e.g. at Casa)
         if work or replugged or self._needs_command(decision.mode, car, last, now):
             if work:  # stored first: a failure after the send must not lead to a second work charge
-                store.set_work_episode(WorkEpisode(charge_sent_at=now))
+                self.cars.set_work_episode(WorkEpisode(charge_sent_at=now))
             self._start_round(decision, last, work=work)
             if work:
-                store.log_activity("info", "Carga no Trabalho iniciada", at=now)
+                self.cars.log_activity("info", "Carga no Trabalho iniciada", at=now)
 
     def _locate(self, car: CarSnapshot, now: datetime) -> Where:
         """Store the snapshot's position fix if it is new, then locate the car (once per evaluated snapshot)."""
-        fix = store.get_position_fix()
+        fix = self.cars.get_position_fix()
         new_fix = update_fix(car, fix)
         if new_fix is not None:
-            store.set_position_fix(new_fix)
+            self.cars.set_position_fix(new_fix)
             fix = new_fix
         previous = self.last_where
         self.last_where, self.last_place = locate(now, car, fix, store.list_places())
         if self.last_where != previous:
             if previous is None:  # first evaluation after startup is not a transition...
                 if self.last_where == "unset":  # ...but a missing Casa must be visible in the log (spec §10)
-                    store.log_activity("info", "Automação em pausa: Defina o local Casa", at=now)
+                    self.cars.log_activity("info", "Automação em pausa: Defina o local Casa", at=now)
             elif self.last_where == "home":
-                store.log_activity("info", "Em Casa — automação ativa", at=now)
+                self.cars.log_activity("info", "Em Casa — automação ativa", at=now)
             elif self.last_where == "work":
-                store.log_activity("info", "No Trabalho — automação de Casa em pausa", at=now)
+                self.cars.log_activity("info", "No Trabalho — automação de Casa em pausa", at=now)
             else:
                 reason = not_home_reason(self.last_where, self.last_place.name if self.last_place else None)
-                store.log_activity("info", f"Automação em pausa: {reason}", at=now)
+                self.cars.log_activity("info", f"Automação em pausa: {reason}", at=now)
         return self.last_where
 
     def _work_charge_sent(self, car: CarSnapshot, where: Where) -> bool:
         """The plug-in episode at Trabalho ends when the car is unplugged or located at Casa. "unset" and
         "other" do not end it: GPS jitter at the work radius edge or re-creating Casa must not allow a second
         work charge (a plugged car does not move)."""
-        episode = store.get_work_episode()
+        episode = self.cars.get_work_episode()
         if episode is not None and (car.plugged is False or where == "home"):
-            store.set_work_episode(None)
+            self.cars.set_work_episode(None)
             return False
         return episode is not None
 
@@ -396,7 +397,7 @@ class Engine:
 
     def _program_hour(self, now: datetime) -> tuple[int, int]:
         try:
-            start = next_vazio_start(store.get_tariff(), store.get_config().offset_min, now).astimezone(TZ)
+            start = next_vazio_start(store.get_tariff(), self.cars.get_car_config().offset_min, now).astimezone(TZ)
         except ValueError:
             logger.warning("tariff has no usable vazio window, programming %02d:%02d", *FALLBACK_PROGRAM_HOUR)
             return FALLBACK_PROGRAM_HOUR
@@ -453,7 +454,7 @@ class Engine:
         self._round = None
         r.alerted = False
         self._persist(r, verified=True)
-        store.log_activity("action", f"{r.reason} → {_deferred_label(r.mode)}", at=self._clock())
+        self.cars.log_activity("action", f"{r.reason} → {_deferred_label(r.mode)}", at=self._clock())
         text = "🔌 Carga iniciada" if r.mode == "charge" else "⏸ Carga diferida"
         try:
             self.notifier.info(f"{text} ({r.reason})")  # the notifier sends it only if info messages are on
@@ -471,7 +472,8 @@ class Engine:
             what = "iniciar a carga no Trabalho"
         else:
             what = f"{_verb(r.mode)} a carga diferida"
-        store.log_activity("error", f"Não consegui {what} após {r.attempts} tentativas ({r.reason})", at=self._clock())
+        message = f"Não consegui {what} após {r.attempts} tentativas ({r.reason})"
+        self.cars.log_activity("error", message, at=self._clock())
         r.alerted = True
         self._persist(r, verified=False)
         if r.limit is not None:
@@ -491,7 +493,7 @@ class Engine:
             logger.exception("failure alert could not be sent")
 
     def _persist(self, r: _Round, verified: bool) -> None:
-        store.set_last_command(
+        self.cars.set_last_command(
             LastCommand(
                 mode=r.mode,
                 at=r.sent_at,

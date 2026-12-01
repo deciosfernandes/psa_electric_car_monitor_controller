@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-psacc: single-user app that controls a Peugeot e-208 through PSA's reverse-engineered Connected Car v4 REST API
+psacc: single-user app that controls the cars of one PSA account (e.g. a Peugeot e-208) through PSA's reverse-engineered Connected Car v4 REST API
 and MQTT remote broker, and automates charging around the EDA (Azores) tri-hourly tariff: start at the
 beginning of the off-peak period (+offset), defer before it ends. `backend/` (Python package `psacc`, FastAPI) +
 `frontend/` (Vite/React/TS). One Docker image; all state in `/data`. UI text is pt-PT (24h, DD/MM/AAAA, EUR);
@@ -70,8 +70,17 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
   handle login, SMS OTP and app credential extraction (APK and client certificate under the data dir,
   `setup/paths.py`). `psa_client.PSAClient` auto-persists rotated OAuth/remote tokens to the store via
   refresh/update callbacks.
-- `gateway.py`: `PsaGateway`, the single facade the rest of the app uses to read state and send commands
-  (`fake_gateway.py` is the in-memory stand-in for `PSACC_FAKE=1`). `CarSnapshot.energy_at` is the electric
+- Multi-car: all cars come from the same PSA account (one OAuth/OTP session, one `PSAClient`, one MQTT client).
+  `AppConfig.vins` lists them (default car first, `AppConfig.vin` = default); tariff, places and global settings
+  (refresh, Discord, password) are shared. Per car: `CarConfig` (automation, offset, battery limit, capacity) in
+  `StateRow` `car:<vin>`, seeded on first read from the legacy `AppConfig` fields for the default car (defaults for
+  others); state keys `override|last_command|position_fix|work_episode:<vin>` (the default car falls back to the
+  legacy un-suffixed key, which is deleted on the first per-car write); history rows carry `vin` (activity: NULL =
+  global), backfilled to the default vin at `init_db`/after login (health samples keyed by (vin, day), old rows
+  `""` until backfilled). `store.for_car(vin)` returns a `CarStore` with the per-car functions bound to that car.
+- `gateway.py`: `PsaGateway(client, vin)`, the facade the rest of the app uses to read one car's state and send
+  commands; one per car, sharing the client (`fake_gateway.py` is the in-memory stand-in; `PSACC_FAKE=1` gives two
+  fake cars `FAKEVIN1`/`FAKEVIN2`). `CarSnapshot.energy_at` is the electric
   block timestamp (freshness of `charging`), `at` the status timestamp; `merge_mqtt_event` only merges
   `soc_batt`/`autonomy_zev`. `setup_flow.py` is the shared login/OTP flow (saves tokens after SMS request and
   gateway start).
@@ -83,7 +92,8 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
 - `places.py`: places (kind home/work/other, radius 25–2000 m, default 150 m; price only for other), pure helpers.
   `update_fix()` stores a newer position fix; `locate()` returns home/work/other/unknown/unset. A fix older than
   60 min counts only if both odometers are known and unchanged, else "unknown".
-- `automation/decide.py`: pure policy (state in, command out). `automation/engine.py` applies it, stores the
+- `automation/decide.py`: pure policy (state in, command out; takes the car's `CarConfig`). `automation/engine.py`
+  (one per car, using its `CarStore`) applies it, stores the
   program hour sent with each command (re-sends defer when the next vazio start changes), verifies the effect
   after a ~20 s settle following a wakeup, retries (60/180/600 s), alerts once per failure episode; manual
   "Carregar agora" override is persisted and cleared on unplug. `Engine.close()` is terminal. The battery limit
@@ -101,14 +111,22 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
   does; changing the capacity later does not rewrite history (like trips), except the explicit
   `POST /api/charges/recalculate {since}` (Cargas button), which re-runs `refresh_session_cost` on ended sessions since
   that Azores day (overrides kept). IVA applies to tariff prices only, not to "other" place prices or overrides.
-- `poller.py`: background thread; reads state (REST + MQTT pushes, MQTT handled off the paho thread), feeds the
+- `poller.py`: background thread, one per car; only the default car's poller saves rotated tokens and raises the
+  account-wide health alerts (PSA auth, MQTT). It reads state (REST + MQTT pushes, MQTT handled off the paho thread), feeds the
   engine at planned events, persists rotated tokens, raises health alerts. It wakes the car only when plugged
   in/unknown and near a planned event (plus one follow-up 3 min after each), while a verification is pending,
   right after plug-in, or when the state is older than 60 min (a REST "unplugged" older than 60 min counts as
   unknown); while charging below an enabled battery limit, older than 15 min, and every poll within 8 % of it. `notify.py`: Discord webhook alerts and (opt-in) info messages, sent via a background queue.
 - `store.py`: SQLModel/SQLite persistence under the data dir (config, events, last command, status history,
   places, position fix, charge sessions, trips).
-- `api/`: FastAPI routers (`auth`, `status`, `automation`, `control`, `setup`, `places`, `history`); `/api/status`
+- `api/`: FastAPI routers (`auth`, `status`, `automation`, `control`, `setup`, `places`, `history`). `api/__init__`
+  builds `app.state.cars` (vin -> `CarRuntime(gateway, engine, poller)`, default first; `app.state.gateway/engine/
+  poller` = default car) and resolves the car of a request from the `X-PSACC-VIN` header (missing/unknown: default
+  car; `selected_vin`, `require_car`, `require_gateway`, `require_engine`). Every car-specific endpoint (status,
+  automation, settings capacity, control, places from-car, history, battery, activity = car + global rows) is about
+  the selected car; another car's charge id gives 404. `GET /api/cars` -> `[{vin, name, soc, plugged, charging,
+  default}]`; `/api/setup/state` adds `vins`. With several cars, the engine's Discord messages are prefixed with the
+  car name (`CarNotifier`). `/api/status`
   adds `where`, `place_name`, `mileage_km`, `position_age_min` and reports `mqtt_connected` and `psa_connected`
   (gateway auth OK). `/api/places` (+ `from-car`), `/api/charges` and `/api/trips` (`limit`/`offset`, optional Azores `month=YYYY-MM`),
   `/api/consumption?start&end` (Azores days, default last 30; totals, charging/cost, day or month series),

@@ -72,5 +72,7 @@ export const theme = createTheme({
     MuiOutlinedInput: { styleOverrides: { root: { borderRadius: 10 } } },
     MuiToggleButtonGroup: { styleOverrides: { root: { borderRadius: 10 } } },
     MuiSelect: { defaultProps: { size: 'small' } },
+    // neutral track: MUI tints it with the bar colour, so an empty green bar looked full
+    MuiLinearProgress: { styleOverrides: { root: { backgroundColor: 'var(--mui-palette-divider)' } } },
   },
 })

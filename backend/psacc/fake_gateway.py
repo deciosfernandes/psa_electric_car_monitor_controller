@@ -19,8 +19,9 @@ class FakeGateway:
     `set_charge_mode` changes `snap.charging` like the car would.
     """
 
-    def __init__(self, snap: CarSnapshot | None = None, apply_effect: bool = False):
+    def __init__(self, snap: CarSnapshot | None = None, apply_effect: bool = False, name: str = "Peugeot e-208"):
         self.snap = snap or default_snapshot()
+        self._name = name
         self.apply_effect = apply_effect
         self.fail_next = 0
         self.mqtt_up = True
@@ -59,8 +60,12 @@ class FakeGateway:
     def lights(self) -> bool:
         return self._command("lights")
 
+    @property
+    def vin(self) -> str:
+        return self.snap.vin
+
     def name(self) -> str | None:
-        return "Peugeot e-208"
+        return self._name
 
     def mqtt_connected(self) -> bool:
         return self.mqtt_up

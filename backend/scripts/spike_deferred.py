@@ -338,7 +338,8 @@ def timezone_test(gw: PsaGateway) -> dict:
 def main() -> int:
     login()
     otp()
-    gw = setup_flow.load_gateway()
+    gateways = setup_flow.load_gateways()
+    gw = next(iter(gateways.values())) if gateways else None  # the default car
     if gw is None or gw.client.remote_client.mqtt_client is None:
         print("No gateway or MQTT not started: login/OTP incomplete.")
         return 1

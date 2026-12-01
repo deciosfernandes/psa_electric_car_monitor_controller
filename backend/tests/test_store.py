@@ -7,6 +7,8 @@ import pytest
 from psacc import settings, store
 from psacc.store import AppConfig, LastCommand, Override
 
+CAR = store.for_car("FAKEVIN")
+
 
 @pytest.fixture(autouse=True)
 def db(tmp_path, monkeypatch):
@@ -49,25 +51,25 @@ def test_activity_newest_first():
 
 
 def test_override_set_and_clear():
-    assert store.get_override() is None
+    assert CAR.get_override() is None
     o = Override(started_at=utc(5), reason="manual")
-    store.set_override(o)
-    assert store.get_override() == o
-    store.set_override(None)
-    assert store.get_override() is None
+    CAR.set_override(o)
+    assert CAR.get_override() == o
+    CAR.set_override(None)
+    assert CAR.get_override() is None
 
 
 def test_last_command_roundtrip():
-    assert store.get_last_command() is None
+    assert CAR.get_last_command() is None
     c = LastCommand(mode="charge", at=utc(5), verified=True, attempts=2)
-    store.set_last_command(c)
-    assert store.get_last_command() == c
+    CAR.set_last_command(c)
+    assert CAR.get_last_command() == c
 
 
 def test_battery_samples_since():
     for h, soc in ((1, 50.0), (2, 60.0), (3, 70.0)):
-        store.add_battery_sample(utc(h), soc, h == 3)
-    got = store.battery_samples(utc(2))
+        CAR.add_battery_sample(utc(h), soc, h == 3)
+    got = CAR.battery_samples(utc(2))
     assert [s.soc for s in got] == [60.0, 70.0]
     assert got[1].charging is True and got[0].at == utc(2)
 
@@ -169,17 +171,17 @@ def test_trip_with_unknown_energy_round_trips():
     from psacc.history.trips import Trip
 
     dep, arr = datetime(2026, 11, 13, tzinfo=timezone.utc), datetime(2026, 11, 13, 1, tzinfo=timezone.utc)
-    store.save_trip(Trip(departed_at=dep, arrived_at=arr, from_kind="home", to_kind="work", km=5))
-    assert [(t.kwh, t.kwh_100km) for t in store.trips(10)] == [(None, None)]
+    CAR.save_trip(Trip(departed_at=dep, arrived_at=arr, from_kind="home", to_kind="work", km=5))
+    assert [(t.kwh, t.kwh_100km) for t in CAR.trips(10)] == [(None, None)]
 
 
 def test_health_sample_upsert_one_per_day():
     from datetime import date
 
-    store.add_health_sample(date(2026, 11, 12), 95.0)
-    store.add_health_sample(date(2026, 11, 12), 94.0)
-    store.add_health_sample(date(2026, 11, 11), 96.0)
-    assert store.health_samples() == [(date(2026, 11, 11), 96.0), (date(2026, 11, 12), 94.0)]
+    CAR.add_health_sample(date(2026, 11, 12), 95.0)
+    CAR.add_health_sample(date(2026, 11, 12), 94.0)
+    CAR.add_health_sample(date(2026, 11, 11), 96.0)
+    assert CAR.health_samples() == [(date(2026, 11, 11), 96.0), (date(2026, 11, 12), 94.0)]
 
 
 def test_capacity_default_and_range():

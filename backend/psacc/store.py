@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 class AppConfig(BaseModel):
+    # legacy single-car fields: only seed a car's CarConfig the first time it is read (runtime uses CarConfig)
     automation_enabled: bool = True
     battery_limit_enabled: bool = True
     offset_min: int = Field(10, ge=0, le=60)
@@ -33,9 +34,24 @@ class AppConfig(BaseModel):
     refresh_min: int = 5
     password_hash: str | None = None
     session_secret: str = Field(default_factory=lambda: secrets.token_hex(32))
-    vin: str | None = None
-    battery_capacity_kwh: float = Field(46, ge=10, le=150)  # usable capacity
+    vin: str | None = None  # the default car
+    vins: list[str] = []  # every car of the PSA account, default car first (empty: from before multi-car)
+    battery_capacity_kwh: float = Field(46, ge=10, le=150)  # legacy, see above
     session_epoch: int = 0  # bumped on password change: sessions issued before it stop being valid
+
+
+_CAR_FIELDS = {"automation_enabled", "battery_limit_enabled", "offset_min", "battery_limit", "battery_capacity_kwh"}
+
+
+class CarConfig(BaseModel):
+    """Per-car settings, stored in StateRow under ``car:<vin>``."""
+
+    vin: str
+    automation_enabled: bool = True
+    battery_limit_enabled: bool = True
+    offset_min: int = Field(10, ge=0, le=60)
+    battery_limit: int = Field(80, ge=50, le=100)
+    battery_capacity_kwh: float = Field(46, ge=10, le=150)  # usable capacity
 
 
 ActivitySource = Literal["automation", "control"]
@@ -86,6 +102,7 @@ class ActivityRow(SQLModel, table=True):
     kind: str
     message: str
     source: str = "automation"
+    vin: str | None = None  # None: global message (not about one car)
 
 
 class StateRow(SQLModel, table=True):
@@ -98,9 +115,11 @@ class BatterySampleRow(SQLModel, table=True):
     at: datetime = SQLField(index=True)
     soc: float
     charging: bool
+    vin: str | None = None  # history rows: None only before the vin backfill
 
 
 class HealthSampleRow(SQLModel, table=True):
+    vin: str = SQLField(default="", primary_key=True)  # "" only for rows from before multi-car, until backfilled
     day: date = SQLField(primary_key=True)  # Azores local day
     value: float
 
@@ -128,6 +147,7 @@ class ChargeSessionRow(SQLModel, table=True):
     price_override_eur_kwh: float | None = None
     place_price_eur_kwh: float | None = None
     partial: bool = False
+    vin: str | None = None
 
 
 class ChargeSampleRow(SQLModel, table=True):
@@ -155,6 +175,7 @@ class TripRow(SQLModel, table=True):
     soc_end: float | None = None
     kwh: float | None = None
     kwh_100km: float | None = None
+    vin: str | None = None
 
 
 _engine = None
@@ -177,8 +198,50 @@ def init_db(url: str | None = None) -> None:
     SQLModel.metadata.create_all(_engine)
     _add_activity_source(_engine)
     _add_session_place_price(_engine)
+    _add_vin_columns(_engine)
+    _add_health_vin(_engine)
     _restrict_db_file(url)
     _ensure_config()
+    if (vin := default_vin()) is not None:
+        backfill_vin(vin)
+
+
+_VIN_TABLES = ("batterysamplerow", "chargesessionrow", "triprow")  # history; activity NULL stays global
+
+
+def _add_vin_columns(engine) -> None:
+    """Databases from before multi-car get a nullable vin column on the history tables (filled by backfill_vin)."""
+    for table in ("activityrow", *_VIN_TABLES):
+        if "vin" in {c["name"] for c in inspect(engine).get_columns(table)}:
+            continue
+        with engine.begin() as conn:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN vin VARCHAR"))
+
+
+def _add_health_vin(engine) -> None:
+    """The health table was keyed by day alone; rebuild it keyed by (vin, day), old rows with vin "" (backfilled)."""
+    if "vin" in {c["name"] for c in inspect(engine).get_columns("healthsamplerow")}:
+        return
+    with engine.begin() as conn:  # SQLite cannot change a primary key in place
+        conn.execute(text(
+            "CREATE TABLE healthsamplerow_new (vin VARCHAR NOT NULL, day DATE NOT NULL, value FLOAT NOT NULL, "
+            "PRIMARY KEY (vin, day))"
+        ))
+        conn.execute(text(
+            "INSERT INTO healthsamplerow_new (vin, day, value) SELECT '', day, value FROM healthsamplerow"
+        ))
+        conn.execute(text("DROP TABLE healthsamplerow"))
+        conn.execute(text("ALTER TABLE healthsamplerow_new RENAME TO healthsamplerow"))
+
+
+def backfill_vin(vin: str) -> None:
+    """Give the default car the history rows recorded before multi-car (idempotent)."""
+    if _engine is None:
+        init_db()
+    with _engine.begin() as conn:
+        for table in _VIN_TABLES:
+            conn.execute(text(f"UPDATE {table} SET vin = :vin WHERE vin IS NULL"), {"vin": vin})
+        conn.execute(text("UPDATE OR IGNORE healthsamplerow SET vin = :vin WHERE vin = ''"), {"vin": vin})
 
 
 def _add_activity_source(engine) -> None:
@@ -243,6 +306,28 @@ def save_config(cfg: AppConfig) -> None:
         s.commit()
 
 
+def default_vin() -> str | None:
+    cfg = get_config()
+    return cfg.vin or (cfg.vins[0] if cfg.vins else None)
+
+
+def get_car_config(vin: str) -> CarConfig:
+    """The car's settings, stored on first read: the default car (or any car while none is known) is seeded from the
+    legacy AppConfig fields, so the car of a single-car install keeps its settings; other cars start from defaults
+    (their battery capacity differs anyway)."""
+    cfg = _get_state(f"car:{vin}", CarConfig)
+    if cfg is None:
+        default = default_vin()
+        legacy = get_config().model_dump(include=_CAR_FIELDS) if default in (None, vin) else {}
+        cfg = CarConfig(vin=vin, **legacy)
+        save_car_config(cfg)
+    return cfg
+
+
+def save_car_config(cfg: CarConfig) -> None:
+    _set_state(f"car:{cfg.vin}", cfg)
+
+
 def _psa_path():
     return settings.DATA_DIR / "psa.json"
 
@@ -273,16 +358,22 @@ def log_activity(
     message: str,
     at: datetime | None = None,
     source: ActivitySource = "automation",
+    vin: str | None = None,
 ) -> None:
+    """``vin`` None: a global message, shown for every car."""
     at = at or datetime.now(timezone.utc)
     with _session() as s:
-        s.add(ActivityRow(at=_utc(at), kind=kind, message=message, source=source))
+        s.add(ActivityRow(at=_utc(at), kind=kind, message=message, source=source, vin=vin))
         s.commit()
 
 
-def recent_activity(limit: int = 50) -> list[Activity]:
+def recent_activity(limit: int = 50, vin: str | None = None) -> list[Activity]:
+    """Newest first: the car's entries plus the global ones (every entry when ``vin`` is None)."""
     with _session() as s:
-        rows = s.exec(select(ActivityRow).order_by(ActivityRow.at.desc(), ActivityRow.id.desc()).limit(limit)).all()
+        q = select(ActivityRow)
+        if vin is not None:
+            q = q.where(or_(ActivityRow.vin == vin, ActivityRow.vin.is_(None)))
+        rows = s.exec(q.order_by(ActivityRow.at.desc(), ActivityRow.id.desc()).limit(limit)).all()
         return [Activity(at=_utc(r.at), kind=r.kind, message=r.message, source=r.source) for r in rows]
 
 
@@ -303,20 +394,34 @@ def _set_state(key: str, value: BaseModel | None) -> None:
         s.commit()
 
 
-def get_override() -> Override | None:
-    return _get_state("override", Override)
+def _get_car_state(key: str, vin: str, model):
+    """Per-car state under ``<key>:<vin>``; the default car falls back to the single-car key ``<key>``."""
+    value = _get_state(f"{key}:{vin}", model)
+    if value is None and vin == default_vin():
+        value = _get_state(key, model)
+    return value
 
 
-def set_override(o: Override | None) -> None:
-    _set_state("override", o)
+def _set_car_state(key: str, vin: str, value: BaseModel | None) -> None:
+    _set_state(f"{key}:{vin}", value)
+    if vin == default_vin():
+        _set_state(key, None)  # migrated: the legacy key must not resurface once the per-car one is cleared
 
 
-def get_last_command() -> LastCommand | None:
-    return _get_state("last_command", LastCommand)
+def get_override(vin: str) -> Override | None:
+    return _get_car_state("override", vin, Override)
 
 
-def set_last_command(c: LastCommand | None) -> None:
-    _set_state("last_command", c)
+def set_override(vin: str, o: Override | None) -> None:
+    _set_car_state("override", vin, o)
+
+
+def get_last_command(vin: str) -> LastCommand | None:
+    return _get_car_state("last_command", vin, LastCommand)
+
+
+def set_last_command(vin: str, c: LastCommand | None) -> None:
+    _set_car_state("last_command", vin, c)
 
 
 def get_tariff() -> Tariff:
@@ -327,29 +432,30 @@ def save_tariff(t: Tariff) -> None:
     _set_state("tariff", t)
 
 
-def add_battery_sample(at: datetime, soc: float, charging: bool) -> None:
+def add_battery_sample(vin: str, at: datetime, soc: float, charging: bool) -> None:
     with _session() as s:
-        s.add(BatterySampleRow(at=_utc(at), soc=soc, charging=charging))
+        s.add(BatterySampleRow(at=_utc(at), soc=soc, charging=charging, vin=vin))
         s.commit()
 
 
-def battery_samples(since: datetime) -> list[BatterySample]:
+def battery_samples(vin: str, since: datetime) -> list[BatterySample]:
     with _session() as s:
-        q = select(BatterySampleRow).where(BatterySampleRow.at >= _utc(since)).order_by(BatterySampleRow.at)
-        rows = s.exec(q).all()
+        q = select(BatterySampleRow).where(BatterySampleRow.vin == vin, BatterySampleRow.at >= _utc(since))
+        rows = s.exec(q.order_by(BatterySampleRow.at)).all()
         return [BatterySample(at=_utc(r.at), soc=r.soc, charging=r.charging) for r in rows]
 
 
-def add_health_sample(day: date, value: float) -> None:
-    """One battery-health sample per (Azores) day: a later value for the same day replaces it."""
+def add_health_sample(vin: str, day: date, value: float) -> None:
+    """One battery-health sample per car and (Azores) day: a later value for the same day replaces it."""
     with _session() as s:
-        s.merge(HealthSampleRow(day=day, value=value))
+        s.merge(HealthSampleRow(vin=vin, day=day, value=value))
         s.commit()
 
 
-def health_samples() -> list[tuple[date, float]]:
+def health_samples(vin: str) -> list[tuple[date, float]]:
     with _session() as s:
-        return [(r.day, r.value) for r in s.exec(select(HealthSampleRow).order_by(HealthSampleRow.day)).all()]
+        q = select(HealthSampleRow).where(HealthSampleRow.vin == vin).order_by(HealthSampleRow.day)
+        return [(r.day, r.value) for r in s.exec(q).all()]
 
 
 def _place(row: PlaceRow) -> Place:
@@ -385,20 +491,20 @@ def delete_place(place_id: int) -> bool:
         return True
 
 
-def get_position_fix() -> PositionFix | None:
-    return _get_state("position_fix", PositionFix)
+def get_position_fix(vin: str) -> PositionFix | None:
+    return _get_car_state("position_fix", vin, PositionFix)
 
 
-def set_position_fix(fix: PositionFix | None) -> None:
-    _set_state("position_fix", fix)
+def set_position_fix(vin: str, fix: PositionFix | None) -> None:
+    _set_car_state("position_fix", vin, fix)
 
 
-def get_work_episode() -> WorkEpisode | None:
-    return _get_state("work_episode", WorkEpisode)
+def get_work_episode(vin: str) -> WorkEpisode | None:
+    return _get_car_state("work_episode", vin, WorkEpisode)
 
 
-def set_work_episode(e: WorkEpisode | None) -> None:
-    _set_state("work_episode", e)
+def set_work_episode(vin: str, e: WorkEpisode | None) -> None:
+    _set_car_state("work_episode", vin, e)
 
 
 def _charge_session(row: ChargeSessionRow) -> ChargeSession:
@@ -408,42 +514,46 @@ def _charge_session(row: ChargeSessionRow) -> ChargeSession:
     return ChargeSession(**d)
 
 
-def save_charge_session(c: ChargeSession) -> ChargeSession:
+def save_charge_session(vin: str, c: ChargeSession) -> ChargeSession:
     """Insert (no id) or update."""
     with _session() as s:
-        row = s.merge(ChargeSessionRow(**c.model_dump()))
+        row = s.merge(ChargeSessionRow(**c.model_dump(), vin=vin))
         s.commit()
         s.refresh(row)
         return _charge_session(row)
 
 
-def open_charge_session() -> ChargeSession | None:
+def open_charge_session(vin: str) -> ChargeSession | None:
     with _session() as s:
-        q = select(ChargeSessionRow).where(ChargeSessionRow.ended_at.is_(None))
+        q = select(ChargeSessionRow).where(ChargeSessionRow.vin == vin, ChargeSessionRow.ended_at.is_(None))
         row = s.exec(q.order_by(ChargeSessionRow.started_at.desc())).first()
         return _charge_session(row) if row else None
 
 
-def charge_sessions(limit: int, offset: int = 0) -> list[ChargeSession]:
+def charge_sessions(vin: str, limit: int, offset: int = 0) -> list[ChargeSession]:
     """Newest first."""
     with _session() as s:
-        q = select(ChargeSessionRow).order_by(ChargeSessionRow.started_at.desc()).offset(offset).limit(limit)
+        q = select(ChargeSessionRow).where(ChargeSessionRow.vin == vin)
+        q = q.order_by(ChargeSessionRow.started_at.desc()).offset(offset).limit(limit)
         return [_charge_session(r) for r in s.exec(q).all()]
 
 
-def charge_sessions_between(start: datetime, end: datetime) -> list[ChargeSession]:
+def charge_sessions_between(vin: str, start: datetime, end: datetime) -> list[ChargeSession]:
     """Sessions started in [start, end), newest first."""
     with _session() as s:
         q = select(ChargeSessionRow).where(
-            ChargeSessionRow.started_at >= _utc(start), ChargeSessionRow.started_at < _utc(end)
+            ChargeSessionRow.vin == vin,
+            ChargeSessionRow.started_at >= _utc(start),
+            ChargeSessionRow.started_at < _utc(end),
         )
         return [_charge_session(r) for r in s.exec(q.order_by(ChargeSessionRow.started_at.desc())).all()]
 
 
-def get_charge_session(session_id: int) -> ChargeSession | None:
+def get_charge_session(vin: str, session_id: int) -> ChargeSession | None:
+    """None also when the session belongs to another car (session ids are global)."""
     with _session() as s:
         row = s.get(ChargeSessionRow, session_id)
-        return _charge_session(row) if row else None
+        return _charge_session(row) if row is not None and row.vin == vin else None
 
 
 def add_charge_sample(session_id: int, at: datetime, soc: float, rate_kmh: float | None) -> None:
@@ -465,49 +575,50 @@ def _other_place_price(name: str | None) -> float | None:
     return next((p.price_eur_kwh for p in list_places() if p.name == name and p.kind == "other"), None)
 
 
-def _priced(c: ChargeSession) -> ChargeSession:
+def _priced(c: ChargeSession, capacity: float) -> ChargeSession:
     if c.place_kind == "other" and c.place_price_eur_kwh is None:  # row from before the price was stored
         c = c.model_copy(update={"place_price_eur_kwh": _other_place_price(c.place_name)})
     samples = charge_samples(c.id) if c.id is not None else []
-    cost = session_cost(c, samples, get_tariff(), get_config().battery_capacity_kwh, c.place_price_eur_kwh)
+    cost = session_cost(c, samples, get_tariff(), capacity, c.place_price_eur_kwh)
     return c.model_copy(update={"cost_eur": cost})
 
 
-def refresh_session_cost(c: ChargeSession) -> ChargeSession:
-    """Live (open or just ended) session: kwh from the capacity in force now and, for an "other" place, that
+def refresh_session_cost(vin: str, c: ChargeSession) -> ChargeSession:
+    """Live (open or just ended) session: kwh from the car's capacity in force now and, for an "other" place, that
     place's current price (kept when the place is gone), then the cost. Persisted by the caller; once the session
     has ended this is never called again, so later capacity or place changes do not rewrite history."""
+    capacity = get_car_config(vin).battery_capacity_kwh
     if c.soc_end is not None:
-        kwh = session_kwh(c.soc_start, c.soc_end, get_config().battery_capacity_kwh)
-        c = c.model_copy(update={"kwh": kwh})
+        c = c.model_copy(update={"kwh": session_kwh(c.soc_start, c.soc_end, capacity)})
     if c.place_kind == "other":
         price = _other_place_price(c.place_name)
         if price is not None:
             c = c.model_copy(update={"place_price_eur_kwh": price})
-    return _priced(c)
+    return _priced(c, capacity)
 
 
-def set_session_price(session_id: int, eur_kwh: float | None) -> ChargeSession | None:
-    """Set (or clear, with None) the session's EUR/kWh override and recompute its cost."""
+def set_session_price(vin: str, session_id: int, eur_kwh: float | None) -> ChargeSession | None:
+    """Set (or clear, with None) the session's EUR/kWh override and recompute its cost (None: not this car's)."""
     with _session() as s:
         row = s.get(ChargeSessionRow, session_id)
-        if row is None:
+        if row is None or row.vin != vin:
             return None
         row.price_override_eur_kwh = eur_kwh
         s.add(row)
         s.commit()
         s.refresh(row)
         c = _charge_session(row)
-    return save_charge_session(_priced(c))  # kwh and place price stay as frozen
+    # kwh and place price stay as frozen
+    return save_charge_session(vin, _priced(c, get_car_config(vin).battery_capacity_kwh))
 
 
 def _trip(row: TripRow) -> Trip:
     return Trip(**{**row.model_dump(), "departed_at": _utc(row.departed_at), "arrived_at": _utc(row.arrived_at)})
 
 
-def save_trip(t: Trip) -> Trip:
+def save_trip(vin: str, t: Trip) -> Trip:
     with _session() as s:
-        row = s.merge(TripRow(**t.model_dump()))
+        row = s.merge(TripRow(**t.model_dump(), vin=vin))
         s.commit()
         s.refresh(row)
         return _trip(row)
@@ -519,7 +630,7 @@ def label_trips(place: Place) -> int:
     Only fills blanks: named ends and "unknown" ends (stale position) are left as recorded. Returns ends changed."""
     changed = 0
     with _session() as s:
-        # ponytail: scans every unnamed trip; fine for one car's history, add a lat/lon index if it ever drags
+        # ponytail: scans every car's unnamed trips (places are shared); add a lat/lon index if it ever drags
         rows = s.exec(select(TripRow).where(or_(TripRow.from_name.is_(None), TripRow.to_name.is_(None)))).all()
         for row in rows:
             for end in ("from", "to"):
@@ -536,8 +647,107 @@ def label_trips(place: Place) -> int:
     return changed
 
 
-def trips(limit: int, offset: int = 0) -> list[Trip]:
+def trips(vin: str, limit: int, offset: int = 0) -> list[Trip]:
     """Newest first."""
     with _session() as s:
-        q = select(TripRow).order_by(TripRow.departed_at.desc()).offset(offset).limit(limit)
+        q = select(TripRow).where(TripRow.vin == vin)
+        q = q.order_by(TripRow.departed_at.desc()).offset(offset).limit(limit)
         return [_trip(r) for r in s.exec(q).all()]
+
+
+class CarStore:
+    """The per-car store functions bound to one car (engine, poller and API use it instead of passing the vin)."""
+
+    def __init__(self, vin: str):
+        self.vin = vin
+
+    def get_car_config(self) -> CarConfig:
+        return get_car_config(self.vin)
+
+    def save_car_config(self, cfg: CarConfig) -> None:
+        save_car_config(cfg.model_copy(update={"vin": self.vin}))
+
+    def get_override(self) -> Override | None:
+        return get_override(self.vin)
+
+    def set_override(self, o: Override | None) -> None:
+        set_override(self.vin, o)
+
+    def get_last_command(self) -> LastCommand | None:
+        return get_last_command(self.vin)
+
+    def set_last_command(self, c: LastCommand | None) -> None:
+        set_last_command(self.vin, c)
+
+    def get_position_fix(self) -> PositionFix | None:
+        return get_position_fix(self.vin)
+
+    def set_position_fix(self, fix: PositionFix | None) -> None:
+        set_position_fix(self.vin, fix)
+
+    def get_work_episode(self) -> WorkEpisode | None:
+        return get_work_episode(self.vin)
+
+    def set_work_episode(self, e: WorkEpisode | None) -> None:
+        set_work_episode(self.vin, e)
+
+    def log_activity(
+        self,
+        kind: Literal["info", "action", "error"],
+        message: str,
+        at: datetime | None = None,
+        source: ActivitySource = "automation",
+    ) -> None:
+        log_activity(kind, message, at=at, source=source, vin=self.vin)
+
+    def recent_activity(self, limit: int = 50) -> list[Activity]:
+        return recent_activity(limit, vin=self.vin)
+
+    def add_battery_sample(self, at: datetime, soc: float, charging: bool) -> None:
+        add_battery_sample(self.vin, at, soc, charging)
+
+    def battery_samples(self, since: datetime) -> list[BatterySample]:
+        return battery_samples(self.vin, since)
+
+    def add_health_sample(self, day: date, value: float) -> None:
+        add_health_sample(self.vin, day, value)
+
+    def health_samples(self) -> list[tuple[date, float]]:
+        return health_samples(self.vin)
+
+    def save_charge_session(self, c: ChargeSession) -> ChargeSession:
+        return save_charge_session(self.vin, c)
+
+    def open_charge_session(self) -> ChargeSession | None:
+        return open_charge_session(self.vin)
+
+    def charge_sessions(self, limit: int, offset: int = 0) -> list[ChargeSession]:
+        return charge_sessions(self.vin, limit, offset)
+
+    def charge_sessions_between(self, start: datetime, end: datetime) -> list[ChargeSession]:
+        return charge_sessions_between(self.vin, start, end)
+
+    def get_charge_session(self, session_id: int) -> ChargeSession | None:
+        return get_charge_session(self.vin, session_id)
+
+    def add_charge_sample(self, session_id: int, at: datetime, soc: float, rate_kmh: float | None) -> None:
+        add_charge_sample(session_id, at, soc, rate_kmh)
+
+    def charge_samples(self, session_id: int) -> list[ChargeSample]:
+        return charge_samples(session_id) if self.get_charge_session(session_id) is not None else []
+
+    def refresh_session_cost(self, c: ChargeSession) -> ChargeSession:
+        return refresh_session_cost(self.vin, c)
+
+    def set_session_price(self, session_id: int, eur_kwh: float | None) -> ChargeSession | None:
+        return set_session_price(self.vin, session_id, eur_kwh)
+
+    def save_trip(self, t: Trip) -> Trip:
+        return save_trip(self.vin, t)
+
+    def trips(self, limit: int, offset: int = 0) -> list[Trip]:
+        return trips(self.vin, limit, offset)
+
+
+def for_car(vin: str) -> CarStore:
+    return CarStore(vin)

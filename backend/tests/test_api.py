@@ -14,6 +14,8 @@ from psacc.history.charges import ChargeSession
 from psacc.places import Place
 from psacc.tariff.schedule import planned_events
 
+CAR = store.for_car("FAKEVIN")  # the fake gateway's car
+
 PASSWORD = "segredo123"
 
 
@@ -183,6 +185,7 @@ def test_csrf_header_required_for_state_changes():
 def test_status_shape(logged):
     body = logged.get("/api/status").json()
     assert set(body) == {
+        "vin",
         "car",
         "car_name",
         "period",
@@ -286,11 +289,11 @@ def test_charge_now_sets_override(logged):
     r = logged.post("/api/control/charge-now")
     assert r.status_code == 200
     assert r.json()["ok"] is True
-    assert store.get_override() is not None
+    assert CAR.get_override() is not None
     assert logged.get("/api/status").json()["override"]["reason"] == "manual"
 
     assert logged.post("/api/control/cancel-override").json()["ok"] is True
-    assert store.get_override() is None
+    assert CAR.get_override() is None
 
 
 def test_charge_now_with_automation_off(logged):
@@ -300,7 +303,7 @@ def test_charge_now_with_automation_off(logged):
     assert logged.post("/api/control/charge-now").json()["ok"] is False
     gateway.snap = dataclasses.replace(gateway.snap, plugged=True)
     assert logged.post("/api/control/charge-now").json()["ok"] is True
-    assert store.get_override() is None
+    assert CAR.get_override() is None
     assert ("set_charge_mode", "charge") in [c[:2] for c in gateway.calls]
 
 
@@ -491,7 +494,7 @@ def test_places_validation_and_second_home_422_pt(logged):
 def test_places_from_car(logged):
     r = logged.post("/api/places/from-car", json={"name": "Trabalho", "kind": "work"})
     assert r.status_code == 409 and r.json()["detail"] == "Posição do carro desconhecida"
-    store.set_position_fix(store.PositionFix(lat=10.5, lon=20.5, at=datetime.now(timezone.utc), mileage_km=1.0))
+    CAR.set_position_fix(store.PositionFix(lat=10.5, lon=20.5, at=datetime.now(timezone.utc), mileage_km=1.0))
     r = logged.post("/api/places/from-car", json={"name": "Trabalho", "kind": "work"})
     assert r.status_code == 200
     assert (r.json()["lat"], r.json()["lon"], r.json()["kind"]) == (10.5, 20.5, "work")
@@ -499,7 +502,7 @@ def test_places_from_car(logged):
 
 def test_places_from_car_rejects_stale_fix(logged, monkeypatch):
     old = datetime.now(timezone.utc) - timedelta(hours=3)
-    store.set_position_fix(store.PositionFix(lat=10.5, lon=20.5, at=old, mileage_km=100.0))
+    CAR.set_position_fix(store.PositionFix(lat=10.5, lon=20.5, at=old, mileage_km=100.0))
     body = {"name": "Casa", "kind": "home"}
     for mileage in (None, 150.0):  # odometer unknown or moved: the stored fix no longer holds
         snap = dataclasses.replace(default_snapshot("V"), mileage_km=mileage)
@@ -516,10 +519,10 @@ def test_new_place_names_unnamed_trip_ends_within_radius(logged):
     from psacc.history.trips import Trip
 
     now = datetime.now(timezone.utc)
-    store.save_trip(Trip(departed_at=now - timedelta(hours=2), arrived_at=now - timedelta(hours=1), km=5,
+    CAR.save_trip(Trip(departed_at=now - timedelta(hours=2), arrived_at=now - timedelta(hours=1), km=5,
                          from_kind="other", from_lat=38.0, from_lon=-28.0,  # ~50 m from the new place
                          to_kind="unknown", to_lat=38.0, to_lon=-28.0))  # stale fix: left alone
-    store.save_trip(Trip(departed_at=now - timedelta(hours=4), arrived_at=now - timedelta(hours=3), km=5,
+    CAR.save_trip(Trip(departed_at=now - timedelta(hours=4), arrived_at=now - timedelta(hours=3), km=5,
                          from_kind="other", from_lat=38.1, from_lon=-28.0,  # ~11 km away
                          to_kind="other", to_name="Ginásio", to_lat=38.0, to_lon=-28.0))  # already named
     logged.post("/api/places", json={"name": "Praia", "kind": "other", "lat": 38.00045, "lon": -28.0})
@@ -534,7 +537,7 @@ def test_consumption_ignores_trips_with_unknown_energy(logged):
 
     now = datetime.now(timezone.utc)
     for km, kwh in ((10.0, 2.0), (50.0, None)):
-        store.save_trip(
+        CAR.save_trip(
             Trip(departed_at=now - timedelta(hours=2), arrived_at=now - timedelta(hours=1), from_kind="home",
                  to_kind="work", km=km, kwh=kwh, kwh_100km=None if kwh is None else kwh / km * 100)
         )
@@ -555,8 +558,8 @@ def test_settings_capacity_range_and_keep(logged):
 def test_battery_health_endpoint(logged):
     from datetime import date
 
-    store.add_health_sample(date(2026, 11, 11), 95.0)
-    store.add_health_sample(date(2026, 11, 12), 94.5)
+    CAR.add_health_sample(date(2026, 11, 11), 95.0)
+    CAR.add_health_sample(date(2026, 11, 12), 94.5)
     assert logged.get("/api/battery-health").json() == [
         {"day": "2026-11-11", "value": 95.0},
         {"day": "2026-11-12", "value": 94.5},
@@ -571,10 +574,10 @@ def _seed_history():
     store.save_place(Place(name="Casa", kind="home", lat=1, lon=1))
 
     def save(session, samples=()):  # as the engine does: costs are frozen when the session is stored
-        s = store.save_charge_session(session)
+        s = CAR.save_charge_session(session)
         for at, soc in samples:
-            store.add_charge_sample(s.id, at, soc, 20.0)
-        return store.save_charge_session(store.refresh_session_cost(s))
+            CAR.add_charge_sample(s.id, at, soc, 20.0)
+        return CAR.save_charge_session(CAR.refresh_session_cost(s))
 
     home = save(
         ChargeSession(
@@ -598,7 +601,7 @@ def _seed_history():
     )
     now = datetime.now(utc)
     for days, km, kwh in ((2, 100.0, 15.0), (40, 50.0, 10.0)):
-        store.save_trip(
+        CAR.save_trip(
             Trip(departed_at=now - timedelta(days=days, hours=1), arrived_at=now - timedelta(days=days),
                  from_kind="home", to_kind="work", km=km, kwh=kwh, kwh_100km=kwh / km * 100)
         )
@@ -639,13 +642,13 @@ def test_recalculate_reprices_sessions_since_a_date(logged):
 
     store.save_tariff(EDA_TRI_SEMANAL.model_copy(update={"prices": []}))
     home, _ = _seed_history()  # home session 03/10/2026, no price then
-    assert store.get_charge_session(home.id).cost_eur is None
+    assert CAR.get_charge_session(home.id).cost_eur is None
     store.save_tariff(EDA_TRI_SEMANAL)  # prices from 01/10/2026, IVA 16 %
     r = logged.post("/api/charges/recalculate", json={"since": "2026-10-04"})
     assert r.status_code == 200
-    assert store.get_charge_session(home.id).cost_eur is None  # before the date: untouched
+    assert CAR.get_charge_session(home.id).cost_eur is None  # before the date: untouched
     assert logged.post("/api/charges/recalculate", json={"since": "2026-10-01"}).json()["updated"] >= 1
-    cost = store.get_charge_session(home.id).cost_eur
+    cost = CAR.get_charge_session(home.id).cost_eur
     assert cost is not None and cost > 23.0 * 0.1138  # at least vazio for all 23 kWh, plus IVA
     future = (datetime.now(timezone.utc) + timedelta(days=3)).date().isoformat()
     assert logged.post("/api/charges/recalculate", json={"since": future}).status_code == 422
@@ -713,21 +716,19 @@ def test_consumption(logged):
 def _other_session(price=0.3):
     utc = timezone.utc
     store.save_place(Place(name="Posto", kind="other", lat=5, lon=5, price_eur_kwh=price))
-    s = store.save_charge_session(
+    s = CAR.save_charge_session(
         ChargeSession(
             started_at=datetime(2026, 10, 5, 10, 0, tzinfo=utc),
             ended_at=datetime(2026, 10, 5, 12, 0, tzinfo=utc),
             place_kind="other", place_name="Posto", soc_start=20, soc_end=70)
     )
-    return store.save_charge_session(store.refresh_session_cost(s))
+    return CAR.save_charge_session(CAR.refresh_session_cost(s))
 
 
 def test_capacity_change_does_not_rewrite_finished_session(logged):
     s = _other_session()
     assert s.kwh == pytest.approx(23.0) and s.cost_eur == pytest.approx(6.9)
-    cfg = store.get_config()
-    cfg.battery_capacity_kwh = 60
-    store.save_config(cfg)
+    CAR.save_car_config(CAR.get_car_config().model_copy(update={"battery_capacity_kwh": 60}))
     row = logged.get("/api/charges").json()[0]
     assert row["kwh"] == pytest.approx(23.0) and row["cost_eur"] == pytest.approx(6.9)
     logged.put(f"/api/charges/{s.id}/price", json={"eur_kwh": 0.5})
@@ -741,7 +742,7 @@ def test_deleting_or_renaming_other_place_keeps_cost(logged):
     assert logged.get("/api/charges").json()[0]["cost_eur"] == pytest.approx(6.9)
     store.delete_place(place.id)
     assert logged.get("/api/charges").json()[0]["cost_eur"] == pytest.approx(6.9)
-    assert store.refresh_session_cost(store.get_charge_session(s.id)).cost_eur == pytest.approx(6.9)  # price kept
+    assert CAR.refresh_session_cost(CAR.get_charge_session(s.id)).cost_eur == pytest.approx(6.9)  # price kept
 
 
 def test_put_price_null_clears_override(logged):
@@ -763,7 +764,7 @@ def test_reads_do_not_recompute_and_summary_reads_only_its_month(logged, monkeyp
     monkeypatch.setattr(store, "charge_sessions", boom, raising=True)
     seen = []
     real = store.charge_sessions_between
-    monkeypatch.setattr(store, "charge_sessions_between", lambda a, b: seen.append((a, b)) or real(a, b))
+    monkeypatch.setattr(store, "charge_sessions_between", lambda vin, a, b: seen.append((a, b)) or real(vin, a, b))
     assert logged.get("/api/charges/summary", params={"month": "2026-10"}).json()["kwh"] == pytest.approx(32.2)
     # Azores: 1 Oct 00:00 is UTC+0 (summer time), 1 Nov 00:00 is UTC-1
     first, last = datetime(2026, 10, 1, 0, tzinfo=timezone.utc), datetime(2026, 11, 1, 1, tzinfo=timezone.utc)
@@ -794,7 +795,7 @@ def test_charges_expose_partial_flag(logged):
 def test_clearing_override_on_migrated_other_session_uses_current_place_price(logged):
     s = _other_session(price=0.3)
     # pre-migration row
-    migrated = store.save_charge_session(s.model_copy(update={"place_price_eur_kwh": None, "cost_eur": None}))
+    migrated = CAR.save_charge_session(s.model_copy(update={"place_price_eur_kwh": None, "cost_eur": None}))
     url = f"/api/charges/{migrated.id}/price"
     assert logged.put(url, json={"eur_kwh": 0.5}).json()["cost_eur"] == pytest.approx(11.5)
     r = logged.put(url, json={"eur_kwh": None}).json()

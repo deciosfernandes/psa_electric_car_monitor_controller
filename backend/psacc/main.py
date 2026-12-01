@@ -56,20 +56,25 @@ class SpaStaticFiles(StaticFiles):
 
 
 def _default_gateway_factory():
-    """The real PSA gateway, or an in-memory fake car when PSACC_FAKE=1 (UI development without a PSA account)."""
+    """The real PSA gateways (one per car of the account), or two in-memory fake cars when PSACC_FAKE=1 (UI
+    development without a PSA account)."""
     if os.environ.get("PSACC_FAKE") != "1":
-        return setup_flow.load_gateway
-    logger.warning("PSACC_FAKE=1: using a FAKE in-memory car, no PSA account is used. Never enable in production.")
-    snap = dataclasses.replace(
-        default_snapshot("FAKEVIN0000000000"),
-        soc=62.0,
-        range_km=118.0,
-        plugged=True,
-        latitude=37.7412,
-        longitude=-25.6756,
-    )
-    gateway = FakeGateway(snap, apply_effect=True)
-    return lambda: gateway
+        return setup_flow.load_gateways
+    logger.warning("PSACC_FAKE=1: using FAKE in-memory cars, no PSA account is used. Never enable in production.")
+    home = {"latitude": 37.7412, "longitude": -25.6756}
+    gateways = {
+        "FAKEVIN1": FakeGateway(
+            dataclasses.replace(default_snapshot("FAKEVIN1"), soc=62.0, range_km=118.0, plugged=True, **home),
+            apply_effect=True,
+            name="Peugeot e-208",
+        ),
+        "FAKEVIN2": FakeGateway(
+            dataclasses.replace(default_snapshot("FAKEVIN2"), soc=35.0, range_km=120.0, plugged=False, **home),
+            apply_effect=True,
+            name="Peugeot e-2008",
+        ),
+    }
+    return lambda: gateways
 
 
 def create_app(db_url: str | None = None, gateway_factory: GatewayFactory | None = None) -> FastAPI:

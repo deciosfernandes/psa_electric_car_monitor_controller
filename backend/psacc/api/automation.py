@@ -1,14 +1,14 @@
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, BackgroundTasks, Body, FastAPI, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, FastAPI, Query, Request
 from pydantic import BaseModel, ValidationError
 
 from .. import store
-from ..store import AppConfig
+from ..store import CarConfig, CarStore
 from ..tariff.model import Tariff
 from ..tariff.presets import EDA_TRI_SEMANAL
 from ..tariff.schedule import planned_events
-from . import to_json, unprocessable
+from . import require_car, selected_vin, to_json, unprocessable
 
 router = APIRouter(prefix="/api")
 
@@ -20,7 +20,7 @@ class AutomationIn(BaseModel):
     battery_limit_enabled: bool = True
 
 
-def _automation(cfg: AppConfig) -> dict:
+def _automation(cfg: CarConfig) -> dict:
     return {
         "enabled": cfg.automation_enabled,
         "battery_limit_enabled": cfg.battery_limit_enabled,
@@ -29,27 +29,31 @@ def _automation(cfg: AppConfig) -> dict:
     }
 
 
-def _tick_current(app: FastAPI) -> None:
-    engine = app.state.engine  # resolved when the task runs: the runtime may have been rebuilt meanwhile
-    if engine is not None:
-        engine.tick()
+def _tick_current(app: FastAPI, vin: str | None) -> None:
+    # resolved when the task runs: the runtime may have been rebuilt meanwhile
+    runtimes = [app.state.cars[vin]] if vin in app.state.cars else list(app.state.cars.values())
+    for rt in runtimes:
+        rt.engine.tick()
 
 
-def _retick(request: Request, background: BackgroundTasks) -> None:
-    """Re-evaluate the automation after the response (the engine may talk to the car)."""
-    background.add_task(_tick_current, request.app)
+def _retick(request: Request, background: BackgroundTasks, vin: str | None = None) -> None:
+    """Re-evaluate the automation of one car (None: every car, e.g. the shared tariff changed) after the response
+    (the engine may talk to the car)."""
+    background.add_task(_tick_current, request.app, vin)
 
 
 @router.get("/automation")
-def get_automation() -> dict:
-    return _automation(store.get_config())
+def get_automation(cars: CarStore = Depends(require_car)) -> dict:
+    return _automation(cars.get_car_config())
 
 
 @router.put("/automation")
-def put_automation(body: AutomationIn, request: Request, background: BackgroundTasks) -> dict:
-    current = store.get_config()
-    try:  # AppConfig holds the valid ranges
-        cfg = AppConfig.model_validate(
+def put_automation(
+    body: AutomationIn, request: Request, background: BackgroundTasks, cars: CarStore = Depends(require_car)
+) -> dict:
+    current = cars.get_car_config()
+    try:  # CarConfig holds the valid ranges
+        cfg = CarConfig.model_validate(
             {
                 **current.model_dump(),
                 "automation_enabled": body.enabled,
@@ -60,8 +64,8 @@ def put_automation(body: AutomationIn, request: Request, background: BackgroundT
         )
     except ValidationError as exc:
         raise unprocessable(exc) from None
-    store.save_config(cfg)
-    _retick(request, background)
+    cars.save_car_config(cfg)
+    _retick(request, background, cars.vin)
     return _automation(cfg)
 
 
@@ -94,5 +98,8 @@ def reset_tariff(request: Request, background: BackgroundTasks) -> dict:
 
 
 @router.get("/tariff/events")
-def tariff_events(days: int = Query(7, ge=1, le=31)) -> list:
-    return to_json(planned_events(store.get_tariff(), store.get_config().offset_min, datetime.now(UTC), days=days))
+def tariff_events(request: Request, days: int = Query(7, ge=1, le=31)) -> list:
+    """The selected car's charge/defer events (its offset applies to the shared tariff)."""
+    vin = selected_vin(request)
+    offset = store.get_car_config(vin).offset_min if vin is not None else CarConfig(vin="").offset_min
+    return to_json(planned_events(store.get_tariff(), offset, datetime.now(UTC), days=days))

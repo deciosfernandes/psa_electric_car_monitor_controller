@@ -9,6 +9,8 @@ from psacc.settings import TZ
 from psacc.tariff.model import Price
 from psacc.tariff.presets import EDA_TRI_SEMANAL
 
+CAR = store.for_car("FAKEVIN")
+
 TARIFF = EDA_TRI_SEMANAL.model_copy(
     update={
         "prices": [
@@ -67,16 +69,16 @@ def test_unknown_place_is_none():
 def test_store_roundtrip_and_override(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
     store.init_db("sqlite://")
-    s = store.save_charge_session(make("other", place_name="Posto"))
+    s = CAR.save_charge_session(make("other", place_name="Posto"))
     assert s.id is not None
     for sm in SAMPLES:
-        store.add_charge_sample(s.id, sm.at, sm.soc, sm.rate_kmh)
-    assert [x.soc for x in store.charge_samples(s.id)] == [20, 60, 70]
-    assert [x.id for x in store.charge_sessions(10, 0)] == [s.id]
-    out = store.set_session_price(s.id, 0.4)
+        CAR.add_charge_sample(s.id, sm.at, sm.soc, sm.rate_kmh)
+    assert [x.soc for x in CAR.charge_samples(s.id)] == [20, 60, 70]
+    assert [x.id for x in CAR.charge_sessions(10, 0)] == [s.id]
+    out = CAR.set_session_price(s.id, 0.4)
     assert out.price_override_eur_kwh == 0.4 and out.cost_eur == pytest.approx(9.2)
-    assert store.charge_sessions(10, 0)[0].cost_eur == pytest.approx(9.2)
-    assert store.set_session_price(999, 0.4) is None
+    assert CAR.charge_sessions(10, 0)[0].cost_eur == pytest.approx(9.2)
+    assert CAR.set_session_price(999, 0.4) is None
 
 
 def test_closing_sample_makes_cost_cover_session_kwh():

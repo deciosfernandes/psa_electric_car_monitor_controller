@@ -39,6 +39,10 @@ class CarSnapshot:
 
 
 class CarGateway(Protocol):
+    vin: str
+
+    def name(self) -> str | None: ...
+
     def snapshot(self, refresh: bool = False) -> CarSnapshot: ...  # refresh=True -> wakeup + fetch
 
     def set_charge_mode(self, mode: Literal["charge", "defer"], program_hour: tuple[int, int]) -> bool: ...

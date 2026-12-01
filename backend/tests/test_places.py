@@ -7,6 +7,8 @@ from psacc import settings, store
 from psacc.fake_gateway import default_snapshot
 from psacc.places import Place, PositionFix, distance_m, locate, place_at, update_fix
 
+CAR = store.for_car("FAKEVIN")
+
 NOW = datetime(2026, 11, 12, 12, 0, tzinfo=timezone.utc)
 HOME = Place(id=1, name="Casa", kind="home", lat=10.0, lon=20.0)
 WORK = Place(id=2, name="Trabalho", kind="work", lat=10.01, lon=20.0)
@@ -122,10 +124,10 @@ def test_save_second_home_rejected():
 
 
 def test_position_fix_roundtrip():
-    assert store.get_position_fix() is None
+    assert CAR.get_position_fix() is None
     fix = PositionFix(lat=10.0, lon=20.0, at=NOW, mileage_km=5.0)
-    store.set_position_fix(fix)
-    assert store.get_position_fix() == fix
+    CAR.set_position_fix(fix)
+    assert CAR.get_position_fix() == fix
 
 
 def test_update_fix_normalises_naive_times_to_utc():

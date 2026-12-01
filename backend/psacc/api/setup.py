@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from .. import setup_flow, store
 from ..psa.constants import BRAND
 from ..psa.otp.otp import otp_path
-from . import NO_PSA, start_car
+from . import NO_PSA, selected_vin, start_car
 
 logger = logging.getLogger(__name__)
 
@@ -103,41 +103,55 @@ def setup_otp(body: OtpIn, request: Request) -> dict:
 @router.get("/setup/state")
 def setup_state(request: Request) -> dict:
     gateway = request.app.state.gateway
+    cfg = store.get_config()
     return {
         "psa_connected": gateway is not None and gateway.auth_ok(),
         "otp_ready": otp_path().exists(),
-        "vin": store.get_config().vin,
+        "vin": cfg.vin,  # the default car
+        "vins": list(request.app.state.cars) or cfg.vins or ([cfg.vin] if cfg.vin else []),
     }
 
 
 # ---- settings -----------------------------------------------------------------------------------------
 
 
-def _settings(cfg: store.AppConfig) -> dict:
+def _settings(cfg: store.AppConfig, car: store.CarConfig) -> dict:
     return {
         "discord_webhook_set": bool(cfg.discord_webhook),
         "discord_info": cfg.discord_info,
         "refresh_min": cfg.refresh_min,
-        "battery_capacity_kwh": cfg.battery_capacity_kwh,
+        "battery_capacity_kwh": car.battery_capacity_kwh,  # the selected car's
     }
 
 
+def _car_config(request: Request) -> store.CarConfig:
+    vin = selected_vin(request)
+    if vin is None:  # no car yet: the default, not stored
+        return store.CarConfig(vin="", battery_capacity_kwh=store.get_config().battery_capacity_kwh)
+    return store.get_car_config(vin)
+
+
 @router.get("/settings")
-def get_settings() -> dict:
-    return _settings(store.get_config())
+def get_settings(request: Request) -> dict:
+    return _settings(store.get_config(), _car_config(request))
 
 
 @router.put("/settings")
-def put_settings(body: SettingsIn) -> dict:
+def put_settings(body: SettingsIn, request: Request) -> dict:
     cfg = store.get_config()
     if body.discord_webhook is not None:
         cfg.discord_webhook = body.discord_webhook or None
     cfg.discord_info = body.discord_info
     cfg.refresh_min = body.refresh_min
+    car = _car_config(request)
     if body.battery_capacity_kwh is not None:
-        cfg.battery_capacity_kwh = body.battery_capacity_kwh
+        car.battery_capacity_kwh = body.battery_capacity_kwh
+        if car.vin:
+            store.save_car_config(car)
+        else:  # no car yet: the legacy field seeds the first car's settings
+            cfg.battery_capacity_kwh = body.battery_capacity_kwh
     store.save_config(cfg)
-    return _settings(cfg)
+    return _settings(cfg, car)
 
 
 @router.post("/settings/discord-test")

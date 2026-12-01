@@ -48,8 +48,11 @@ def finish_login(code: str) -> None:
     client = _pending.connect(code)
     store.save_psa(client.to_dict())
     cfg = store.get_config()
-    cfg.vin = client.vehicles_list[0].vin
+    vins = [car.vin for car in client.vehicles_list]
+    cfg.vin = cfg.vin if cfg.vin in vins else vins[0]  # a re-login keeps the default car
+    cfg.vins = [cfg.vin, *(v for v in vins if v != cfg.vin)]
     store.save_config(cfg)
+    store.backfill_vin(cfg.vin)  # history from before multi-car belongs to the default car
     _pending = None
 
 
@@ -72,7 +75,18 @@ def activate_otp(sms_code: str, pin: str) -> None:
     new_otp_session(sms_code, pin, load_otp())
 
 
-def load_gateway() -> PsaGateway | None:
+def _car_vins(client: PSAClient) -> list[str]:
+    """The account's cars, default first. Before multi-car only the default vin was stored: the others come from
+    the vehicle list saved with the account (and are stored from then on)."""
+    cfg = store.get_config()
+    if not cfg.vins:
+        cfg.vins = [cfg.vin, *(car.vin for car in client.vehicles_list if car.vin != cfg.vin)]
+        store.save_config(cfg)
+    return cfg.vins
+
+
+def load_gateways() -> dict[str, PsaGateway] | None:
+    """One gateway per car of the account, sharing one PSA client and MQTT connection (default car first)."""
     data, cfg = store.get_psa(), store.get_config()
     if data is None or not cfg.vin:
         return None
@@ -84,4 +98,4 @@ def load_gateway() -> PsaGateway | None:
             logger.warning("MQTT did not connect at startup")
     finally:
         store.save_psa(client.to_dict())  # start() refreshes (and so rotates) the PSA tokens
-    return PsaGateway(client, cfg.vin)
+    return {vin: PsaGateway(client, vin) for vin in _car_vins(client)}
