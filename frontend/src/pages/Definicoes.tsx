@@ -101,7 +101,7 @@ function DiscordCard({ saved }: { saved: Settings }) {
             onChange={(e) => setWebhook(e.target.value)}
             error={webhookInvalid}
             helperText={webhookInvalid ? 'O webhook tem de começar por https://' : undefined}
-            sx={{ flex: 1, minWidth: 0 }}
+            sx={{ flex: 1, minWidth: 0, maxWidth: 640 }}
           />
           <Button variant="contained" type="submit" disabled={webhook === '' || webhookInvalid} loading={save.isPending && save.variables?.webhook !== ''}>
             Guardar webhook
@@ -270,7 +270,7 @@ function PasswordCard() {
           save.mutate()
         }}
       >
-        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' } }}>
+        <Box sx={{ display: 'grid', gap: 2, maxWidth: 1000, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' } }}>
           <TextField label="Atual" type="password" autoComplete="current-password" slotProps={max} value={current} onChange={(e) => setCurrent(e.target.value)} />
           <TextField
             label="Nova (mínimo 8 caracteres)"
@@ -361,8 +361,7 @@ export default function Definicoes() {
         </Tabs>
       </Box>
 
-      <Box role="tabpanel" id={`def-panel-${tab}`} aria-labelledby={`def-tab-${tab}`} sx={{ display: 'grid', gap: 1.75, minWidth: 0, maxWidth: tab === 'locais' ? 'none' : 960 }}>
-        {/* ponytail: forms capped at 960 px so fields stay readable; the places map uses the full width */}
+      <Box role="tabpanel" id={`def-panel-${tab}`} aria-labelledby={`def-tab-${tab}`} sx={{ display: 'grid', gap: 1.75, minWidth: 0, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: tab === 'carro' ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)' } }}>
         {tab === 'psa' && (
           <Section title="Conta PSA">
             <Hint sx={{ mb: 2 }}>Ligação à conta da aplicação móvel do carro (MyPeugeot ou semelhante), necessária para ler o estado e enviar comandos.</Hint>
