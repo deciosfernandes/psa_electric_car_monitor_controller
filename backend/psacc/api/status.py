@@ -28,6 +28,7 @@ def status(request: Request) -> dict:
     return to_json(
         {
             "car": car,
+            "car_name": gateway.name() if gateway is not None else None,
             "where": where,
             "place_name": place_name,
             "paused_reason": None if where == "home" else not_home_reason(where, place_name),

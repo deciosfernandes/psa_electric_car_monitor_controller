@@ -59,6 +59,9 @@ class FakeGateway:
     def lights(self) -> bool:
         return self._command("lights")
 
+    def name(self) -> str | None:
+        return "Peugeot e-208"
+
     def mqtt_connected(self) -> bool:
         return self.mqtt_up
 

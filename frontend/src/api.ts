@@ -56,6 +56,7 @@ export interface Place {
 
 export interface Status {
   car: CarSnapshot | null // null while the PSA account is not configured or awaiting first poll
+  car_name: string | null // "Peugeot e-208" as the PSA account lists it
   where: Where
   place_name: string | null
   paused_reason: string | null // why the automation is idle (null at Casa)
@@ -206,6 +207,10 @@ export interface ConsumptionPoint {
   km: number
   kwh: number
   kwh_100km: number | null
+  charged_home: number // kWh of charge sessions started in the bucket (Azores days), per place kind
+  charged_work: number
+  charged_other: number
+  cost_eur: number // cost of those sessions (unknown prices count as 0)
 }
 
 export interface Consumption {

@@ -141,6 +141,13 @@ def consumption(start: date | None = None, end: date | None = None) -> dict:
         if t.kwh is not None:
             acc[1] += t.km
             acc[2] += t.kwh
+    # Charging per bucket, by the Azores day the session started: kWh per place kind and cost.
+    charged: dict[str, dict[str, float]] = {k: {"home": 0.0, "work": 0.0, "other": 0.0, "cost": 0.0} for k in buckets}
+    for c in charges:
+        acc = charged[key(c.started_at.replace(tzinfo=c.started_at.tzinfo or UTC).astimezone(TZ).date())]
+        if c.place_kind in ("home", "work", "other"):
+            acc[c.place_kind] += c.kwh
+        acc["cost"] += c.cost_eur or 0.0
     return {
         "start": start.isoformat(),
         "end": end.isoformat(),
@@ -156,6 +163,16 @@ def consumption(start: date | None = None, end: date | None = None) -> dict:
         "unpriced": sum(1 for c in charges if c.cost_eur is None),
         "eur_100km": cost / km_all * 100 if km_all > 0 else None,  # charging cost of the period over its distance
         "series": [
-            {"key": k, "km": v[0], "kwh": v[2], "kwh_100km": _l100(v[1], v[2])} for k, v in buckets.items()
+            {
+                "key": k,
+                "km": v[0],
+                "kwh": v[2],
+                "kwh_100km": _l100(v[1], v[2]),
+                "charged_home": charged[k]["home"],
+                "charged_work": charged[k]["work"],
+                "charged_other": charged[k]["other"],
+                "cost_eur": charged[k]["cost"],
+            }
+            for k, v in buckets.items()
         ],
     }

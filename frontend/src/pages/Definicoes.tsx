@@ -1,7 +1,25 @@
+import AccountCircleOutlined from '@mui/icons-material/AccountCircleOutlined'
+import CheckCircleOutlined from '@mui/icons-material/CheckCircleOutlined'
+import DirectionsCarOutlined from '@mui/icons-material/DirectionsCarOutlined'
+import LockOutlined from '@mui/icons-material/LockOutlined'
+import NotificationsOutlined from '@mui/icons-material/NotificationsOutlined'
+import PlaceOutlined from '@mui/icons-material/PlaceOutlined'
+import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
+import FormControlLabel from '@mui/material/FormControlLabel'
+import Stack from '@mui/material/Stack'
+import Switch from '@mui/material/Switch'
+import Tab from '@mui/material/Tab'
+import Tabs from '@mui/material/Tabs'
+import TextField from '@mui/material/TextField'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useState, type FormEvent, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router'
 import { apiGet, apiSend } from '../api'
 import { SetupWizard } from '../components/SetupWizard'
+import { Hint, PageHeader, Section } from '../components/ui'
 
 interface Settings {
   discord_webhook_set: boolean
@@ -9,18 +27,44 @@ interface Settings {
   refresh_min: number
   battery_capacity_kwh: number
 }
+interface SetupState {
+  psa_connected: boolean
+  otp_ready: boolean
+  vin: string | null
+}
 
 const PlacesEditor = lazy(() => import('../components/PlacesEditor').then((m) => ({ default: m.PlacesEditor })))
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Erro inesperado')
-const Saved = () => <span className="text-[11px] font-semibold text-ok-ink">Guardado</span>
+
+function Saved({ show }: { show: boolean }) {
+  return show ? <Chip size="small" color="success" variant="outlined" icon={<CheckCircleOutlined />} label="Guardado" /> : null
+}
 
 function Err({ message }: { message: string | null }) {
   return message ? (
-    <div role="alert" className="mt-2 rounded-[9px] bg-danger-soft px-3 py-2 text-xs font-semibold text-danger-ink">
+    <Alert severity="error" sx={{ mt: 1.5 }}>
       {message}
-    </div>
+    </Alert>
   ) : null
+}
+
+/** Form wrapper: column on phones, fields and the action on one row from sm up. */
+function InlineForm({ onSubmit, children }: { onSubmit: () => void; children: ReactNode }) {
+  return (
+    <Box
+      component="form"
+      autoComplete="off"
+      noValidate
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault()
+        onSubmit()
+      }}
+      sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { xs: 'stretch', sm: 'flex-start' }, gap: 1.5, mt: 1 }}
+    >
+      {children}
+    </Box>
+  )
 }
 
 function DiscordCard({ saved }: { saved: Settings }) {
@@ -44,81 +88,75 @@ function DiscordCard({ saved }: { saved: Settings }) {
   const webhookInvalid = webhook !== '' && !webhook.startsWith('https://')
 
   return (
-    <div className="card">
-      <div className="flex items-center justify-between">
-        <div className="label">Discord</div>
-        {justSaved && <Saved />}
-      </div>
-      <div className="mt-3 grid gap-3">
-        {showInput ? (
-          <form
+    <Section title="Discord" action={<Saved show={justSaved} />}>
+      <Hint sx={{ mb: 1.5 }}>Os alertas da aplicação (por exemplo, falhas da automação) são enviados para um webhook do Discord.</Hint>
+      {showInput ? (
+        <InlineForm onSubmit={() => save.mutate({ webhook })}>
+          <TextField
+            label="URL do webhook"
+            type="password"
             autoComplete="off"
-            className="flex flex-wrap items-end gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              save.mutate({ webhook })
-            }}
-          >
-            <label className="block min-w-[260px] flex-1 text-xs font-semibold">
-              URL do webhook
-              <input type="password" className="field mt-1" autoComplete="off" placeholder="https://discord.com/api/webhooks/…" value={webhook} onChange={(e) => setWebhook(e.target.value)} />
-            </label>
-            <button className="btn btn-primary" type="submit" disabled={webhook === '' || webhookInvalid || save.isPending}>
-              Guardar webhook
-            </button>
-            {saved.discord_webhook_set && (
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setReplacing(false)
-                  setWebhook('')
-                }}
-              >
-                Cancelar
-              </button>
-            )}
-          </form>
-        ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-ok-soft px-2 py-0.5 text-[11px] font-semibold text-ok-ink">Webhook configurado</span>
-            <button className="btn" onClick={() => setReplacing(true)}>
-              Substituir
-            </button>
-            <button className="btn" disabled={save.isPending} onClick={() => save.mutate({ webhook: '' })}>
-              Remover
-            </button>
-          </div>
-        )}
-        {webhookInvalid && <div className="text-xs text-danger-ink">O webhook tem de começar por https://</div>}
-        <label className="flex items-center gap-2 text-[13px]">
-          <input
-            type="checkbox"
+            placeholder="https://discord.com/api/webhooks/…"
+            value={webhook}
+            onChange={(e) => setWebhook(e.target.value)}
+            error={webhookInvalid}
+            helperText={webhookInvalid ? 'O webhook tem de começar por https://' : undefined}
+            sx={{ flex: 1, minWidth: 0 }}
+          />
+          <Button variant="contained" type="submit" disabled={webhook === '' || webhookInvalid} loading={save.isPending && save.variables?.webhook !== ''}>
+            Guardar webhook
+          </Button>
+          {saved.discord_webhook_set && (
+            <Button
+              variant="outlined"
+              onClick={() => {
+                setReplacing(false)
+                setWebhook('')
+              }}
+            >
+              Cancelar
+            </Button>
+          )}
+        </InlineForm>
+      ) : (
+        <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+          <Chip size="small" color="success" label="Webhook configurado" />
+          <Button variant="outlined" size="small" onClick={() => setReplacing(true)}>
+            Substituir
+          </Button>
+          <Button variant="outlined" size="small" color="error" loading={save.isPending && save.variables?.webhook === ''} onClick={() => save.mutate({ webhook: '' })}>
+            Remover
+          </Button>
+        </Stack>
+      )}
+      <FormControlLabel
+        sx={{ mt: 2, display: 'flex', alignItems: 'center' }}
+        control={
+          <Switch
             checked={info}
             onChange={(e) => {
               setInfo(e.target.checked)
               setJustSaved(false)
             }}
           />
-          Enviar mensagens informativas (início e fim de carga)
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <button className="btn btn-primary" disabled={info === saved.discord_info || save.isPending} onClick={() => save.mutate({})}>
-            Guardar
-          </button>
-          <button className="btn" disabled={!saved.discord_webhook_set || test.isPending} onClick={() => test.mutate()}>
-            {test.isPending && <span className="spinner" aria-hidden="true" />}
-            Enviar teste
-          </button>
-          {test.data && (
-            <span role="status" className={`text-xs font-semibold ${test.data.ok ? 'text-ok-ink' : 'text-danger-ink'}`}>
-              {test.data.ok ? `Confirmado · ${test.data.message}` : `Falhou: ${test.data.message}`}
-            </span>
-          )}
-        </div>
-        <Err message={save.isError ? errorText(save.error) : test.isError ? errorText(test.error) : null} />
-      </div>
-    </div>
+        }
+        label="Enviar mensagens informativas (início e fim de carga)"
+      />
+      <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: 'wrap', alignItems: 'center', mt: 1.5 }}>
+        <Button variant="contained" disabled={info === saved.discord_info} loading={save.isPending && save.variables?.webhook === undefined} onClick={() => save.mutate({})}>
+          Guardar
+        </Button>
+        <Button variant="outlined" disabled={!saved.discord_webhook_set} loading={test.isPending} onClick={() => test.mutate()}>
+          Enviar teste
+        </Button>
+      </Stack>
+      {test.data && (
+        <Alert role="status" severity={test.data.ok ? 'success' : 'error'} sx={{ mt: 1.5 }}>
+          {test.data.ok ? `Confirmado · ${test.data.message}` : `Falhou: ${test.data.message}`}
+        </Alert>
+      )}
+      <Err message={save.isError ? errorText(save.error) : test.isError ? errorText(test.error) : null} />
+    </Section>
   )
 }
 
@@ -135,34 +173,27 @@ function RefreshCard({ saved }: { saved: Settings }) {
     },
   })
   return (
-    <div className="card">
-      <div className="flex items-center justify-between">
-        <div className="label">Atualização</div>
-        {justSaved && <Saved />}
-      </div>
-      <div className="mt-3 flex flex-wrap items-end gap-2">
-        <label className="block text-xs font-semibold">
-          Intervalo de atualização (minutos)
-          <input
-            type="number"
-            min={1}
-            max={60}
-            step={1}
-            className="field mt-1 !w-40"
-            value={Number.isNaN(minutes) ? '' : minutes}
-            onChange={(e) => {
-              setJustSaved(false)
-              setMinutes(e.target.value === '' ? NaN : Number(e.target.value))
-            }}
-          />
-        </label>
-        <button className="btn btn-primary" disabled={!ok || minutes === saved.refresh_min || save.isPending} onClick={() => save.mutate()}>
+    <Section title="Atualização" action={<Saved show={justSaved} />}>
+      <InlineForm onSubmit={() => ok && minutes !== saved.refresh_min && save.mutate()}>
+        <TextField
+          label="Intervalo de atualização (minutos)"
+          type="number"
+          slotProps={{ htmlInput: { min: 1, max: 60, step: 1 } }}
+          value={Number.isNaN(minutes) ? '' : minutes}
+          onChange={(e) => {
+            setJustSaved(false)
+            setMinutes(e.target.value === '' ? NaN : Number(e.target.value))
+          }}
+          error={!ok}
+          helperText={ok ? 'Com que frequência a aplicação lê o estado do carro.' : 'Indique um número inteiro entre 1 e 60.'}
+          sx={{ width: { xs: '100%', sm: 280 } }}
+        />
+        <Button variant="contained" type="submit" disabled={!ok || minutes === saved.refresh_min} loading={save.isPending}>
           Guardar
-        </button>
-      </div>
-      {!ok && <div className="mt-2 text-xs text-danger-ink">Indique um número inteiro entre 1 e 60.</div>}
+        </Button>
+      </InlineForm>
       <Err message={save.isError ? errorText(save.error) : null} />
-    </div>
+    </Section>
   )
 }
 
@@ -184,35 +215,27 @@ function CapacityCard({ saved }: { saved: Settings }) {
     },
   })
   return (
-    <div className="card">
-      <div className="flex items-center justify-between">
-        <div className="label">Bateria</div>
-        {justSaved && <Saved />}
-      </div>
-      <div className="mt-3 flex flex-wrap items-end gap-2">
-        <label className="block text-xs font-semibold">
-          Capacidade útil da bateria (kWh)
-          <input
-            type="number"
-            min={10}
-            max={150}
-            step={0.1}
-            className="field mt-1 !w-40"
-            value={Number.isNaN(kwh) ? '' : kwh}
-            onChange={(e) => {
-              setJustSaved(false)
-              setKwh(e.target.value === '' ? NaN : Number(e.target.value))
-            }}
-          />
-        </label>
-        <button className="btn btn-primary" disabled={!ok || kwh === saved.battery_capacity_kwh || save.isPending} onClick={() => save.mutate()}>
+    <Section title="Bateria" action={<Saved show={justSaved} />}>
+      <InlineForm onSubmit={() => ok && kwh !== saved.battery_capacity_kwh && save.mutate()}>
+        <TextField
+          label="Capacidade útil da bateria (kWh)"
+          type="number"
+          slotProps={{ htmlInput: { min: 10, max: 150, step: 0.1 } }}
+          value={Number.isNaN(kwh) ? '' : kwh}
+          onChange={(e) => {
+            setJustSaved(false)
+            setKwh(e.target.value === '' ? NaN : Number(e.target.value))
+          }}
+          error={!ok}
+          helperText={ok ? 'Usada para calcular kWh, custos e consumo das cargas e viagens.' : 'Indique um valor entre 10 e 150 kWh.'}
+          sx={{ width: { xs: '100%', sm: 280 } }}
+        />
+        <Button variant="contained" type="submit" disabled={!ok || kwh === saved.battery_capacity_kwh} loading={save.isPending}>
           Guardar
-        </button>
-      </div>
-      <div className="mt-2 text-xs text-muted">Usada para calcular kWh, custos e consumo das cargas e viagens.</div>
-      {!ok && <div className="mt-2 text-xs text-danger-ink">Indique um valor entre 10 e 150 kWh.</div>}
+        </Button>
+      </InlineForm>
       <Err message={save.isError ? errorText(save.error) : null} />
-    </div>
+    </Section>
   )
 }
 
@@ -231,68 +254,144 @@ function PasswordCard() {
     },
   })
   const mismatch = again !== '' && again !== next
+  const tooShort = next !== '' && next.length < 8
   const valid = current !== '' && next.length >= 8 && next.length <= 1024 && next === again
+  const max = { htmlInput: { maxLength: 1024 } }
   return (
-    <form
-      className="card"
-      autoComplete="off"
-      onSubmit={(e) => {
-        e.preventDefault()
-        setJustSaved(false)
-        save.mutate()
-      }}
-    >
-      <div className="flex items-center justify-between">
-        <div className="label">Palavra-passe</div>
-        {justSaved && <Saved />}
-      </div>
-      <div className="mt-3 grid gap-3 md:grid-cols-3">
-        <label className="block text-xs font-semibold">
-          Atual
-          <input type="password" className="field mt-1" autoComplete="current-password" maxLength={1024} value={current} onChange={(e) => setCurrent(e.target.value)} />
-        </label>
-        <label className="block text-xs font-semibold">
-          Nova (mínimo 8 caracteres)
-          <input type="password" className="field mt-1" autoComplete="new-password" maxLength={1024} value={next} onChange={(e) => setNext(e.target.value)} />
-        </label>
-        <label className="block text-xs font-semibold">
-          Repetir a nova
-          <input type="password" className="field mt-1" autoComplete="new-password" maxLength={1024} value={again} onChange={(e) => setAgain(e.target.value)} />
-        </label>
-      </div>
-      {mismatch && <div className="mt-2 text-xs text-danger-ink">As palavras-passe não coincidem.</div>}
-      <Err message={save.isError ? errorText(save.error) : null} />
-      <div className="mt-3">
-        <button className="btn btn-primary" type="submit" disabled={!valid || save.isPending}>
-          {save.isPending && <span className="spinner" aria-hidden="true" />}
+    <Section title="Palavra-passe" action={<Saved show={justSaved} />}>
+      <Hint sx={{ mb: 2 }}>Alterar a palavra-passe termina todas as outras sessões abertas.</Hint>
+      <Box
+        component="form"
+        autoComplete="off"
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault()
+          if (!valid) return
+          setJustSaved(false)
+          save.mutate()
+        }}
+      >
+        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' } }}>
+          <TextField label="Atual" type="password" autoComplete="current-password" slotProps={max} value={current} onChange={(e) => setCurrent(e.target.value)} />
+          <TextField
+            label="Nova (mínimo 8 caracteres)"
+            type="password"
+            autoComplete="new-password"
+            slotProps={max}
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+            error={tooShort}
+            helperText={tooShort ? `${next.length} de 8 caracteres` : undefined}
+          />
+          <TextField
+            label="Repetir a nova"
+            type="password"
+            autoComplete="new-password"
+            slotProps={max}
+            value={again}
+            onChange={(e) => setAgain(e.target.value)}
+            error={mismatch}
+            helperText={mismatch ? 'As palavras-passe não coincidem.' : undefined}
+          />
+        </Box>
+        <Err message={save.isError ? errorText(save.error) : null} />
+        <Button variant="contained" type="submit" disabled={!valid} loading={save.isPending} sx={{ mt: 2, width: { xs: '100%', sm: 'auto' } }}>
           Alterar palavra-passe
-        </button>
-      </div>
-    </form>
+        </Button>
+      </Box>
+    </Section>
   )
 }
 
+const TABS = [
+  { value: 'psa', label: 'Conta PSA', icon: <AccountCircleOutlined fontSize="small" /> },
+  { value: 'carro', label: 'Carro', icon: <DirectionsCarOutlined fontSize="small" /> },
+  { value: 'locais', label: 'Locais', icon: <PlaceOutlined fontSize="small" /> },
+  { value: 'notificacoes', label: 'Notificações', icon: <NotificationsOutlined fontSize="small" /> },
+  { value: 'seguranca', label: 'Segurança', icon: <LockOutlined fontSize="small" /> },
+] as const
+type TabValue = (typeof TABS)[number]['value']
+
+function SettingsError() {
+  return <Alert severity="error">Não foi possível obter as definições.</Alert>
+}
+
 export default function Definicoes() {
+  const [params, setParams] = useSearchParams()
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => apiGet<Settings>('/api/settings') })
+  const setup = useQuery({ queryKey: ['setup-state'], queryFn: () => apiGet<SetupState>('/api/setup/state') })
+  const raw = params.get('tab')
+  // No (or an unknown) ?tab= lands on Conta PSA: the first thing to do when the account is not configured.
+  const tab: TabValue = TABS.find((t) => t.value === raw)?.value ?? 'psa'
+  const psaPending = setup.data != null && !(setup.data.psa_connected && setup.data.otp_ready)
+  const select = (v: TabValue) =>
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p)
+        n.set('tab', v)
+        return n
+      },
+      { replace: true },
+    )
+
   return (
-    <section className="grid gap-[14px]">
-      <h1 className="text-xl font-bold">Definições</h1>
-      <div className="card">
-        <div className="label mb-3">Conta PSA</div>
-        <SetupWizard />
-      </div>
-      {settings.isError && <div className="card text-danger-ink">Não foi possível obter as definições.</div>}
-      {settings.data && (
-        <>
-          <DiscordCard saved={settings.data} />
-          <RefreshCard saved={settings.data} />
-          <CapacityCard saved={settings.data} />
-        </>
-      )}
-      <Suspense fallback={<p>A carregar locais…</p>}>
-        <PlacesEditor />
-      </Suspense>
-      <PasswordCard />
-    </section>
+    <Box sx={{ maxWidth: 1100, minWidth: 0 }}>
+      <PageHeader title="Definições" subtitle="Conta PSA, carro, locais, notificações e acesso à aplicação." />
+      <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2.5 }}>
+        <Tabs value={tab} onChange={(_, v: TabValue) => select(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile aria-label="Secções das definições">
+          {TABS.map((t) => (
+            <Tab
+              key={t.value}
+              value={t.value}
+              id={`def-tab-${t.value}`}
+              aria-controls={`def-panel-${t.value}`}
+              icon={t.icon}
+              iconPosition="start"
+              label={
+                t.value === 'psa' && psaPending ? (
+                  <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                    <span>{t.label}</span>
+                    <Box component="span" role="img" aria-label="por configurar" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'warning.main' }} />
+                  </Box>
+                ) : (
+                  t.label
+                )
+              }
+            />
+          ))}
+        </Tabs>
+      </Box>
+
+      <Box role="tabpanel" id={`def-panel-${tab}`} aria-labelledby={`def-tab-${tab}`} sx={{ display: 'grid', gap: 1.75, minWidth: 0 }}>
+        {tab === 'psa' && (
+          <Section title="Conta PSA">
+            <Hint sx={{ mb: 2 }}>Ligação à conta da aplicação móvel do carro (MyPeugeot ou semelhante), necessária para ler o estado e enviar comandos.</Hint>
+            <SetupWizard />
+          </Section>
+        )}
+        {tab === 'carro' && (
+          <>
+            {settings.isError && <SettingsError />}
+            {settings.data && (
+              <>
+                <CapacityCard saved={settings.data} />
+                <RefreshCard saved={settings.data} />
+              </>
+            )}
+          </>
+        )}
+        {tab === 'locais' && (
+          <Suspense fallback={<Hint>A carregar locais…</Hint>}>
+            <PlacesEditor />
+          </Suspense>
+        )}
+        {tab === 'notificacoes' && (
+          <>
+            {settings.isError && <SettingsError />}
+            {settings.data && <DiscordCard saved={settings.data} />}
+          </>
+        )}
+        {tab === 'seguranca' && <PasswordCard />}
+      </Box>
+    </Box>
   )
 }

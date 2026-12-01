@@ -184,6 +184,7 @@ def test_status_shape(logged):
     body = logged.get("/api/status").json()
     assert set(body) == {
         "car",
+        "car_name",
         "period",
         "next_event",
         "automation",
@@ -201,6 +202,7 @@ def test_status_shape(logged):
     assert body["paused_reason"] == "Posição do carro desconhecida" or body["paused_reason"] == "Defina o local Casa"
     assert body["where"] in ("unset", "unknown")  # no snapshot evaluated yet
     assert body["place_name"] is None
+    assert body["car_name"] == "Peugeot e-208"  # fake gateway
     assert body["period"] in ("vazio", "cheias", "ponta")
     assert body["automation"] == {"enabled": True, "battery_limit_enabled": True, "offset_min": 10, "battery_limit": 80}
     assert body["mqtt_connected"] is True
@@ -697,6 +699,10 @@ def test_consumption(logged):
     assert year["bucket"] == "month" and len(year["series"]) == 12
     assert year["charged_kwh"] > 0 and year["charged_by_place"]["work"] > 0
     assert year["eur_100km"] == pytest.approx(year["cost_eur"] / year["km"] * 100)
+    for place in ("home", "work", "other"):  # charging per bucket adds up to the totals
+        assert sum(s[f"charged_{place}"] for s in year["series"]) == pytest.approx(year["charged_by_place"][place])
+    assert sum(s["cost_eur"] for s in year["series"]) == pytest.approx(year["cost_eur"])
+    assert {"key", "km", "kwh", "kwh_100km"} <= set(year["series"][0])
     bad = logged.get("/api/consumption", params={"start": "2026-02-01", "end": "2026-01-01"})
     assert bad.status_code == 422
 

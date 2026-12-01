@@ -1,39 +1,62 @@
+import AcUnitIcon from '@mui/icons-material/AcUnit'
+import BoltIcon from '@mui/icons-material/Bolt'
+import CampaignIcon from '@mui/icons-material/Campaign'
+import EvStationIcon from '@mui/icons-material/EvStation'
+import HighlightIcon from '@mui/icons-material/Highlight'
+import LockIcon from '@mui/icons-material/Lock'
+import LockOpenIcon from '@mui/icons-material/LockOpen'
+import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import Stack from '@mui/material/Stack'
+import Typography from '@mui/material/Typography'
 import { useQuery } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { apiGet, type Activity, type CarSnapshot } from '../api'
 import { ActivityList } from '../components/ActivityList'
-import { ageText } from '../components/PainelCards'
+import { BatteryBar } from '../components/PainelCards'
+import { ConfirmButton, PageHeader, Section } from '../components/ui'
 import { useControl } from '../components/useControl'
-import { fmtDateTime, fmtHour, fmtKm } from '../format'
+import { fmtHour } from '../format'
 import { useStatus } from '../useStatus'
 
 type Last = { key: string; ok: boolean; message: string } | null
 type Tone = 'ok' | 'warn' | 'muted' | 'primary'
 
-const DOT: Record<Tone, string> = { ok: 'bg-ok-ink', warn: 'bg-warn-ink', primary: 'bg-primary', muted: 'bg-muted' }
+const DOT: Record<Tone, string> = { ok: 'success.main', warn: 'warning.main', primary: 'primary.main', muted: 'text.disabled' }
+const ICON = { fontSize: 'small', sx: { color: 'text.secondary' } } as const
 
 function Result({ last, ids }: { last: Last; ids: string[] }) {
   if (!last || !ids.includes(last.key)) return null
   return (
-    <div role="status" className={`mt-3 text-xs font-semibold ${last.ok ? 'text-ok-ink' : 'text-danger-ink'}`}>
+    <Typography role="status" variant="caption" component="div" sx={{ mt: 1.5, fontWeight: 600, color: last.ok ? 'success.main' : 'error.main' }}>
       {last.ok ? `Confirmado · ${last.message}` : `Falhou: ${last.message}`}
-    </div>
+    </Typography>
   )
 }
 
 /** One car function: current state up front (big), what it means below, then the action(s) that change it. */
-function ControlCard(props: { title: string; state: string; tone?: Tone; detail?: ReactNode; children: ReactNode; last: Last; ids: string[] }) {
+function ControlCard(props: { title: string; icon?: ReactNode; state: string; tone?: Tone; detail?: ReactNode; children: ReactNode; last: Last; ids: string[] }) {
   return (
-    <div className="card flex flex-col">
-      <div className="label">{props.title}</div>
-      <div className="mt-1 flex items-center gap-2">
-        {props.tone && <span className={`h-2.5 w-2.5 rounded-full ${DOT[props.tone]}`} aria-hidden="true" />}
-        <span className="text-lg font-bold">{props.state}</span>
-      </div>
-      {props.detail && <div className="mt-0.5 text-xs text-muted">{props.detail}</div>}
-      <div className="mt-auto flex flex-wrap gap-2 pt-4">{props.children}</div>
+    <Section
+      title={props.title}
+      action={props.icon}
+      sx={{ display: 'flex', flexDirection: 'column', '& > .MuiCardContent-root': { flex: 1, display: 'flex', flexDirection: 'column' } }}
+    >
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+        {props.tone && <Box aria-hidden="true" sx={{ width: 10, height: 10, borderRadius: '50%', flexShrink: 0, bgcolor: DOT[props.tone] }} />}
+        <Typography component="span" sx={{ fontSize: 22, fontWeight: 700, lineHeight: 1.2 }}>
+          {props.state}
+        </Typography>
+      </Stack>
+      {props.detail && (
+        <Typography variant="caption" component="div" sx={{ color: 'text.secondary', mt: 0.5 }}>
+          {props.detail}
+        </Typography>
+      )}
+      <Box sx={{ mt: 'auto', pt: 2.5, display: 'flex', flexWrap: 'wrap', gap: 1 }}>{props.children}</Box>
       <Result last={props.last} ids={props.ids} />
-    </div>
+    </Section>
   )
 }
 
@@ -47,78 +70,61 @@ function chargeState(car: CarSnapshot | null): { state: string; tone: Tone; deta
 export default function Controlo() {
   const { data } = useStatus()
   const { run, pending, last, toast } = useControl()
-  const [confirming, setConfirming] = useState<string | null>(null)
   const activity = useQuery({ queryKey: ['activity', 'control'], queryFn: () => apiGet<Activity[]>('/api/activity?limit=100'), refetchInterval: 30_000 })
   const commands = (activity.data ?? []).filter((a) => a.source === 'control').slice(0, 10)
   const car = data?.car ?? null
   const off = !car || pending !== null
 
-  const btn = (id: string, label: string, path: string, body?: unknown, opts?: { primary?: boolean; confirm?: string }) =>
-    confirming === id ? (
-      <span key={id} className="inline-flex items-center gap-2 rounded-[9px] bg-warn-soft px-3 py-[6px] text-xs font-semibold text-warn-ink">
-        {opts?.confirm}
-        <button
-          className="btn btn-primary !px-3 !py-1"
-          disabled={off}
-          onClick={() => {
-            setConfirming(null)
-            void run(id, path, body)
-          }}
-        >
-          Sim
-        </button>
-        <button className="btn !px-3 !py-1" onClick={() => setConfirming(null)}>
-          Não
-        </button>
-      </span>
-    ) : (
-      <button key={id} className={`btn ${opts?.primary ? 'btn-primary' : ''}`} disabled={off} onClick={() => (opts?.confirm ? setConfirming(id) : void run(id, path, body))}>
-        {pending === id && <span className="spinner" aria-hidden="true" />}
+  const btn = (id: string, label: string, path: string, body?: unknown, opts?: { primary?: boolean; confirm?: string; icon?: ReactNode }) => {
+    const common = {
+      variant: opts?.primary ? ('contained' as const) : ('outlined' as const),
+      disabled: off,
+      loading: pending === id,
+      loadingPosition: 'start' as const,
+      startIcon: opts?.icon,
+      sx: { flex: { xs: '1 1 auto', sm: '0 0 auto' } },
+    }
+    return opts?.confirm ? (
+      <ConfirmButton key={id} {...common} question={opts.confirm} onConfirm={() => void run(id, path, body)}>
         {label}
-      </button>
+      </ConfirmButton>
+    ) : (
+      <Button key={id} {...common} onClick={() => void run(id, path, body)}>
+        {label}
+      </Button>
     )
+  }
 
   const charge = chargeState(car)
   const locked = car?.locked
   const precond = car?.precond_on
-  // Age of the car data as of the server's status time (pure: no Date.now during render).
-  const ageMin = car && data ? Math.max(0, Math.round((new Date(data.updated_at).getTime() - new Date(car.at).getTime()) / 60000)) : null
+  const limit = data?.automation?.battery_limit_enabled ? data.automation.battery_limit : null
 
   return (
-    <section className="grid gap-[14px]">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-bold">Controlo</h1>
-        {car && (
-          <div className="flex flex-wrap items-center gap-3 text-[13px]">
-            <span className="text-muted" title={fmtDateTime(car.at)}>
-              {car.soc != null && <b className="text-ink">{Math.round(car.soc)} %</b>}
-              {car.range_km != null && ` · ${fmtKm(car.range_km)}`} · dados {ageText(ageMin)}
-            </span>
-            {btn('wakeup', 'Atualizar (acordar carro)', '/api/control/wakeup')}
-          </div>
-        )}
-      </div>
-      {!car && <div className="card text-muted">Sem ligação ao carro: configure a conta PSA em Definições.</div>}
-      {last?.key === 'wakeup' && <Result last={last} ids={['wakeup']} />}
+    <Box component="section">
+      <PageHeader title="Controlo" subtitle="Estado de cada função e as ações que o alteram" />
+      {!car && (
+        <Alert severity="info" sx={{ mb: 1.75 }}>
+          Sem ligação ao carro: configure a conta PSA em Definições.
+        </Alert>
+      )}
 
-      <div className="grid gap-[14px] sm:grid-cols-2 xl:grid-cols-4">
+      <Box sx={{ display: 'grid', gap: 1.75, mb: 1.75, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', xl: 'repeat(4, 1fr)' } }}>
         <ControlCard
           title="Carga"
+          icon={<EvStationIcon {...ICON} />}
           state={data?.override ? 'Carga manual' : charge.state}
           tone={data?.override ? 'warn' : charge.tone}
           detail={
             <>
               {data?.override ? `Desde ${fmtHour(data.override.started_at)}; a automação retoma ao desligar o cabo` : charge.detail}
               {car?.soc != null && (
-                <div className="mt-2">
-                  <div className="relative h-[6px] overflow-hidden rounded bg-line">
-                    <div className="h-full bg-ok-ink" style={{ width: `${car.soc}%` }} />
-                    {data?.automation?.battery_limit_enabled && <div className="absolute inset-y-0 w-[2px] bg-ink" style={{ left: `${data.automation.battery_limit}%` }} title="Limite da bateria" />}
-                  </div>
-                  <div className="mt-1">
-                    {Math.round(car.soc)} %{data?.automation?.battery_limit_enabled && ` · limite ${data.automation.battery_limit} %`}
-                  </div>
-                </div>
+                <Box sx={{ mt: 1.5 }}>
+                  <BatteryBar soc={car.soc} limit={limit} height={8} />
+                  <Box sx={{ mt: 0.75 }}>
+                    {Math.round(car.soc)} %{limit != null && ` · limite ${limit} %`}
+                  </Box>
+                </Box>
               )}
             </>
           }
@@ -127,11 +133,12 @@ export default function Controlo() {
         >
           {data?.override
             ? btn('cancel', 'Cancelar carga manual', '/api/control/cancel-override', undefined, { primary: true })
-            : btn('charge', 'Carregar agora', '/api/control/charge-now', undefined, { primary: true })}
+            : btn('charge', 'Carregar agora', '/api/control/charge-now', undefined, { primary: true, icon: <BoltIcon /> })}
         </ControlCard>
 
         <ControlCard
           title="Climatização"
+          icon={<AcUnitIcon {...ICON} />}
           state={precond == null ? 'Desconhecido' : precond ? 'Ligada' : 'Desligada'}
           tone={precond ? 'ok' : 'muted'}
           last={last}
@@ -143,6 +150,7 @@ export default function Controlo() {
 
         <ControlCard
           title="Fechaduras"
+          icon={locked === false ? <LockOpenIcon fontSize="small" sx={{ color: 'warning.main' }} /> : <LockIcon {...ICON} />}
           state={locked == null ? 'Desconhecido' : locked ? 'Trancado' : 'Destrancado'}
           tone={locked == null ? 'muted' : locked ? 'ok' : 'warn'}
           last={last}
@@ -152,16 +160,23 @@ export default function Controlo() {
           {locked !== false && btn('unlock', 'Destrancar', '/api/control/lock', { locked: false }, { confirm: 'Destrancar o carro?' })}
         </ControlCard>
 
-        <ControlCard title="Sinalizar" state="Buzina e luzes" detail="Para encontrar o carro" last={last} ids={['horn', 'lights']}>
-          {btn('lights', 'Piscar luzes', '/api/control/lights')}
-          {btn('horn', 'Buzina', '/api/control/horn', undefined, { confirm: 'Tocar a buzina?' })}
+        <ControlCard
+          title="Sinalizar"
+          icon={<CampaignIcon {...ICON} />}
+          state="Buzina e luzes"
+          detail="Para encontrar o carro"
+          last={last}
+          ids={['horn', 'lights']}
+        >
+          {btn('lights', 'Piscar luzes', '/api/control/lights', undefined, { icon: <HighlightIcon /> })}
+          {btn('horn', 'Buzina', '/api/control/horn', undefined, { confirm: 'Tocar a buzina?', icon: <CampaignIcon /> })}
         </ControlCard>
-      </div>
-      <div className="card">
-        <div className="label">Comandos recentes</div>
+      </Box>
+
+      <Section title="Comandos recentes">
         <ActivityList items={commands} />
-      </div>
+      </Section>
       {toast}
-    </section>
+    </Box>
   )
 }

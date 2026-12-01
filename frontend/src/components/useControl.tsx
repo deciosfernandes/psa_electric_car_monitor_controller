@@ -1,5 +1,7 @@
+import Alert from '@mui/material/Alert'
+import Snackbar from '@mui/material/Snackbar'
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { apiSend } from '../api'
 
 interface ControlResult {
@@ -23,12 +25,6 @@ export function useControl(): {
   const [toast, setToast] = useState<ToastState | null>(null)
   const [last, setLast] = useState<{ key: string; ok: boolean; message: string } | null>(null)
 
-  useEffect(() => {
-    if (!toast) return
-    const id = setTimeout(() => setToast(null), 5000)
-    return () => clearTimeout(id)
-  }, [toast])
-
   async function run(key: string, path: string, body?: unknown) {
     setPending(key)
     try {
@@ -46,15 +42,14 @@ export function useControl(): {
     }
   }
 
-  const node = toast && (
-    <div
-      role="status"
-      className={`fixed bottom-6 right-6 z-10 max-w-sm rounded-[10px] px-4 py-3 text-[13px] font-semibold shadow-lg ${
-        toast.ok ? 'bg-ok-soft text-ok-ink' : 'bg-danger-soft text-danger-ink'
-      }`}
-    >
-      {toast.message}
-    </div>
+  const node = (
+    <Snackbar open={toast !== null} autoHideDuration={5000} onClose={() => setToast(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+      {toast ? (
+        <Alert role="status" severity={toast.ok ? 'success' : 'error'} variant="filled" onClose={() => setToast(null)} sx={{ fontWeight: 600 }}>
+          {toast.message}
+        </Alert>
+      ) : undefined}
+    </Snackbar>
   )
   return { run, pending, last, toast: node }
 }

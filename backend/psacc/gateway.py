@@ -157,6 +157,15 @@ class PsaGateway:
     def _remote(self):
         return self.client.remote_client
 
+    def name(self) -> str | None:
+        """Brand and label as the PSA account lists the car (e.g. "Peugeot e-208"), None if unknown."""
+        car = self.client.vehicles_list.get_car_by_vin(self.vin)
+        if car is None:
+            return None
+        brand = str(car.brand).strip().title() if car.brand else ""  # PSA sends e.g. "PEUGEOT"
+        label = str(car.label).strip() if car.label else ""
+        return f"{brand} {label}".strip() or None
+
     def snapshot(self, refresh: bool = False) -> CarSnapshot:
         if refresh:
             try:

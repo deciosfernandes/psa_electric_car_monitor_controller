@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Price, Slot, Tariff } from '../api'
-import { cellsToSlots, paintCells, PriceTable, slotsToCells, TariffEditor } from './TariffEditor'
+import { cellsToSlots, paintCells, slotsToCells } from '../lib/slots'
+import { PriceTable, TariffEditor } from './TariffEditor'
 
 afterEach(cleanup)
 

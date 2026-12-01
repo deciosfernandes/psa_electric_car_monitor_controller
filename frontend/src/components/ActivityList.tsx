@@ -1,21 +1,26 @@
+import Box from '@mui/material/Box'
+import Typography from '@mui/material/Typography'
 import type { Activity } from '../api'
 import { fmtDate, fmtHour } from '../format'
+import { Hint } from './ui'
 
 const when = (at: string) =>
   fmtDate(at) === fmtDate(new Date()) ? fmtHour(at) : `${fmtDate(at).slice(0, 5)} ${fmtHour(at)}`
 
 export function ActivityList({ items }: { items: Activity[] }) {
-  if (!items.length) return <div className="mt-3 text-[13px] text-muted">Sem atividade registada.</div>
+  if (!items.length) return <Hint sx={{ mt: 1 }}>Sem atividade registada.</Hint>
   return (
-    <ul className="mt-2 list-none p-0">
+    <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0 }}>
       {items.map((a) => (
-        <li key={`${a.at}-${a.message}`} className="flex gap-[10px] border-b border-line py-[6px] text-xs last:border-0">
-          <b className="shrink-0">
+        <Box component="li" key={`${a.at}-${a.message}`} sx={{ display: 'flex', gap: 1.25, py: 0.75, fontSize: 13, borderBottom: 1, borderColor: 'divider', '&:last-child': { borderBottom: 0 } }}>
+          <Typography component="b" sx={{ fontSize: 13, fontWeight: 700, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
             {when(a.at)}
-          </b>
-          <span className={a.kind === 'error' ? 'text-danger-ink' : ''}>{a.message}</span>
-        </li>
+          </Typography>
+          <Typography component="span" sx={{ fontSize: 13, color: a.kind === 'error' ? 'error.main' : 'text.primary' }}>
+            {a.message}
+          </Typography>
+        </Box>
       ))}
-    </ul>
+    </Box>
   )
 }

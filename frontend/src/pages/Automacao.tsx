@@ -1,9 +1,26 @@
+import Alert from '@mui/material/Alert'
+import Badge from '@mui/material/Badge'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
+import FormControlLabel from '@mui/material/FormControlLabel'
+import InputAdornment from '@mui/material/InputAdornment'
+import Paper from '@mui/material/Paper'
+import Slider from '@mui/material/Slider'
+import Stack from '@mui/material/Stack'
+import Switch from '@mui/material/Switch'
+import Tab from '@mui/material/Tab'
+import Tabs from '@mui/material/Tabs'
+import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router'
 import { apiGet, apiSend, type Activity, type ScheduleEvent, type Tariff } from '../api'
 import { ActivityList } from '../components/ActivityList'
 import { EventsList } from '../components/EventsList'
 import { PriceTable, TariffEditor } from '../components/TariffEditor'
+import { ConfirmButton, Hint, PageHeader, Section } from '../components/ui'
 import { azoresNow } from '../lib/tariff'
 
 interface Automation {
@@ -13,16 +30,57 @@ interface Automation {
   battery_limit: number
 }
 
+const TABS = [
+  { value: 'regras', label: 'Regras' },
+  { value: 'tarifario', label: 'Tarifário' },
+  { value: 'precos', label: 'Preços' },
+  { value: 'atividade', label: 'Atividade' },
+] as const
+type TabValue = (typeof TABS)[number]['value']
+
 const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Erro inesperado')
-const Dirty = () => <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn-ink">Alterações por guardar</span>
-const Saved = () => <span className="text-[11px] font-semibold text-ok-ink">Guardado</span>
+const Dirty = () => <Chip size="small" color="warning" variant="outlined" label="Alterações por guardar" />
+const Saved = () => <Chip size="small" color="success" variant="outlined" label="Guardado" />
 
 function ErrorBox({ message }: { message: string | null }) {
   return message ? (
-    <div role="alert" className="mt-2 rounded-[9px] bg-danger-soft px-3 py-2 text-xs font-semibold text-danger-ink">
+    <Alert severity="error" sx={{ mt: 1.5 }}>
       {message}
-    </div>
+    </Alert>
   ) : null
+}
+
+/** One line of the "what happens where" explanation. */
+function Rule({ place, children }: { place: string; children: ReactNode }) {
+  return (
+    <Box component="li" sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '120px 1fr' }, gap: { xs: 0.25, sm: 1.5 }, py: 1, borderBottom: 1, borderColor: 'divider', '&:last-child': { borderBottom: 0 } }}>
+      <Typography variant="body2" sx={{ fontWeight: 700 }}>
+        {place}
+      </Typography>
+      <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+        {children}
+      </Typography>
+    </Box>
+  )
+}
+
+function RulesExplained({ form }: { form: Automation }) {
+  const limit = form.battery_limit_enabled ? `${form.battery_limit} %` : null
+  const upTo = limit ? ` até ${limit}` : ''
+  return (
+    <Section title="O que acontece em cada local">
+      <Box component="ul" sx={{ m: 0, p: 0, listStyle: 'none' }}>
+        <Rule place="Casa">
+          {form.enabled
+            ? `No início do vazio (+${Number.isFinite(form.offset_min) ? form.offset_min : 0} min) o carro passa a carregar${upTo}; antes do fim do vazio liga o diferido para não carregar em cheias ou ponta.`
+            : `Automação desligada: o horário do tarifário não é aplicado${limit ? `; só o limite de ${limit} é respeitado` : ''}.`}
+        </Rule>
+        <Rule place="Trabalho">Carrega ao ligar o cabo (uma vez por ligação){upTo}.</Rule>
+        <Rule place="Outros locais">{limit ? `Não mexe no carregamento, exceto para parar aos ${limit}.` : 'Não mexe no carregamento.'}</Rule>
+        <Rule place="Carregar agora">Em Controlo, carrega já em qualquer local e ignora o horário até desligar o cabo.</Rule>
+      </Box>
+    </Section>
+  )
 }
 
 function SettingsCard({ saved }: { saved: Automation }) {
@@ -50,93 +108,70 @@ function SettingsCard({ saved }: { saved: Automation }) {
   }
 
   return (
-    <div className="card">
-      <div className="flex items-center justify-between">
-        <div className="label">Carregamento diferido automático</div>
-        {dirty ? <Dirty /> : justSaved && <Saved />}
-      </div>
-      <div className="mt-3 grid gap-5 md:grid-cols-3">
-        <div>
-          <div className="text-xs font-semibold" id="auto-switch">
-            Automação (horário em Casa)
-          </div>
-          <button
-            role="switch"
-            aria-checked={form.enabled}
-            aria-labelledby="auto-switch"
-            onClick={() => edit({ enabled: !form.enabled })}
-            className={`mt-2 inline-flex h-7 w-12 items-center rounded-full p-0.5 transition-colors ${form.enabled ? 'bg-primary' : 'bg-line'}`}
-          >
-            <span className={`h-6 w-6 rounded-full bg-white shadow transition-transform ${form.enabled ? 'translate-x-5' : ''}`} />
-          </button>
-          <span className="ml-2 align-middle text-xs text-muted">{form.enabled ? 'Ativa' : 'Desligada'}</span>
-        </div>
-        <label className="block text-xs font-semibold">
-          Desvio (minutos)
-          <input
+    <>
+      <Section title="Carregamento diferido automático" action={dirty ? <Dirty /> : justSaved && <Saved />}>
+        <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, mt: 1 }}>
+          <Box>
+            <FormControlLabel
+              control={<Switch checked={form.enabled} onChange={(e) => edit({ enabled: e.target.checked })} />}
+              label="Automação (horário em Casa)"
+              sx={{ ml: -1, '& .MuiFormControlLabel-label': { fontWeight: 600 } }}
+            />
+            <Hint sx={{ fontSize: 12 }}>{form.enabled ? 'Ativa: segue o tarifário quando o carro está em Casa.' : 'Desligada: o horário do tarifário não é aplicado.'}</Hint>
+          </Box>
+          <TextField
+            label="Desvio (minutos)"
             type="number"
-            min={0}
-            max={60}
-            step={1}
-            className="field mt-2"
             value={Number.isNaN(form.offset_min) ? '' : form.offset_min}
             onChange={(e) => edit({ offset_min: e.target.value === '' ? NaN : Number(e.target.value) })}
+            error={!offsetOk}
+            helperText={offsetOk ? 'Depois do início do vazio desligar o diferido; antes do fim, ligar (0–60).' : 'O desvio tem de ser um número inteiro entre 0 e 60 minutos.'}
+            slotProps={{ htmlInput: { min: 0, max: 60, step: 1 }, input: { endAdornment: <InputAdornment position="end">min</InputAdornment> } }}
           />
-          <span className="mt-1 block text-[11px] font-normal text-muted">Antes do fim do vazio ligar o diferido; depois do início, desligar (0–60).</span>
-        </label>
-        <div>
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold" id="limit-switch">
-              Limite da bateria: {form.battery_limit} %
-            </span>
-            <button
-              role="switch"
-              aria-checked={form.battery_limit_enabled}
-              aria-labelledby="limit-switch"
-              onClick={() => edit({ battery_limit_enabled: !form.battery_limit_enabled })}
-              className={`inline-flex h-6 w-11 items-center rounded-full p-0.5 transition-colors ${form.battery_limit_enabled ? 'bg-primary' : 'bg-line'}`}
-            >
-              <span className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${form.battery_limit_enabled ? 'translate-x-5' : ''}`} />
-            </button>
-          </div>
-          <input
-            type="range"
-            min={50}
-            max={100}
-            step={1}
-            disabled={!form.battery_limit_enabled}
-            className="mt-3 w-full accent-[var(--primary)] disabled:opacity-40"
-            value={form.battery_limit}
-            onChange={(e) => edit({ battery_limit: Number(e.target.value) })}
-          />
-          <span className="mt-1 block text-[11px] font-normal text-muted">
-            {form.battery_limit_enabled
-              ? `Aplica-se sempre em carga (em Casa e fora de Casa: só o limite de ${form.battery_limit} %).`
-              : 'Limite desativado.'}
-          </span>
-        </div>
-      </div>
-      {!offsetOk && <div className="mt-2 text-xs text-danger-ink">O desvio tem de ser um número inteiro entre 0 e 60 minutos.</div>}
-      <ErrorBox message={save.isError ? errorText(save.error) : null} />
-      <div className="mt-3">
-        <button className="btn btn-primary" disabled={!dirty || !offsetOk || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending && <span className="spinner" aria-hidden="true" />}
-          Guardar
-        </button>
-      </div>
-    </div>
+          <Box>
+            <FormControlLabel
+              control={<Switch checked={form.battery_limit_enabled} onChange={(e) => edit({ battery_limit_enabled: e.target.checked })} />}
+              label={`Limite da bateria: ${form.battery_limit} %`}
+              sx={{ ml: -1, '& .MuiFormControlLabel-label': { fontWeight: 600 } }}
+            />
+            <Box sx={{ px: 1.5 }}>
+              <Slider
+                aria-label="Limite da bateria (%)"
+                min={50}
+                max={100}
+                step={1}
+                marks={[50, 60, 70, 80, 90, 100].map((v) => ({ value: v, label: `${v}` }))}
+                valueLabelDisplay="auto"
+                disabled={!form.battery_limit_enabled}
+                value={form.battery_limit}
+                onChange={(_, v) => edit({ battery_limit: v as number })}
+              />
+            </Box>
+            <Hint sx={{ fontSize: 12 }}>
+              {form.battery_limit_enabled ? `Aplica-se sempre em carga, em qualquer local (para aos ${form.battery_limit} %).` : 'Limite desativado.'}
+            </Hint>
+          </Box>
+        </Box>
+        <ErrorBox message={save.isError ? errorText(save.error) : null} />
+        <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
+          <Button variant="contained" disabled={!dirty || !offsetOk} loading={save.isPending} onClick={() => save.mutate()}>
+            Guardar
+          </Button>
+          {dirty && <Button onClick={() => setDraft(null)}>Descartar alterações</Button>}
+        </Stack>
+      </Section>
+      <RulesExplained form={form} />
+    </>
   )
 }
 
-function TariffCard({ saved }: { saved: Tariff }) {
+/** Tariff draft shared by the Tarifário and Preços tabs, saved with one button. */
+function useTariffDraft(saved: Tariff | undefined) {
   const qc = useQueryClient()
   const [draft, setDraft] = useState<Tariff | null>(null)
-  const [confirming, setConfirming] = useState(false)
   const [justSaved, setJustSaved] = useState(false)
   const tariff = draft ?? saved
-  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved)
-  const { year, month, day } = azoresNow()
-  const today = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  const dirty = draft !== null && saved !== undefined && JSON.stringify(draft) !== JSON.stringify(saved)
 
   const done = (data: Tariff) => {
     qc.setQueryData(['tariff'], data)
@@ -150,89 +185,93 @@ function TariffCard({ saved }: { saved: Tariff }) {
   const edit = (t: Tariff) => {
     setJustSaved(false)
     save.reset()
+    reset.reset()
     setDraft(t)
   }
+  const discard = () => {
+    save.reset()
+    setDraft(null)
+  }
   const error = save.isError ? errorText(save.error) : reset.isError ? errorText(reset.error) : null
+  return { tariff, dirty, justSaved, save, reset, edit, discard, error }
+}
+type TariffDraft = ReturnType<typeof useTariffDraft>
 
+/** Save/discard bar for the tariff draft; sticks to the bottom of the screen while there are unsaved changes. */
+function TariffSaveBar({ t }: { t: TariffDraft }) {
+  if (!t.dirty && !t.error && !t.justSaved) return null
   return (
-    <>
-      <div className="card">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="label">Tarifário · {tariff.name}</div>
-            <div className="text-[11px] text-muted">Horas de vazio, cheias e ponta por estação. Corrija aqui se a EDA as alterar.</div>
-          </div>
-          <div className="flex items-center gap-2">
-            {dirty ? <Dirty /> : justSaved && <Saved />}
-            {confirming ? (
-              <span className="inline-flex items-center gap-2 rounded-[9px] bg-warn-soft px-3 py-[6px] text-xs font-semibold text-warn-ink">
-                Repor o tarifário EDA?{dirty && ' As alterações por guardar perdem-se.'}
-                <button
-                  className="btn btn-primary !px-3 !py-1"
-                  disabled={reset.isPending}
-                  onClick={() => {
-                    setConfirming(false)
-                    reset.mutate()
-                  }}
-                >
-                  Sim
-                </button>
-                <button className="btn !px-3 !py-1" onClick={() => setConfirming(false)}>
-                  Não
-                </button>
-              </span>
-            ) : (
-              <button className="btn" disabled={reset.isPending} onClick={() => setConfirming(true)}>
-                Repor EDA
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="mt-3">
-          <TariffEditor tariff={tariff} onChange={edit} />
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="label">Preços (sem IVA)</div>
-        <label className="mt-2 flex items-center gap-2 text-[13px]">
-          IVA
-          <input
-            aria-label="IVA (%)"
-            className="field !w-20 !py-1"
-            type="number"
-            min={0}
-            max={100}
-            step="any"
-            value={tariff.vat_pct}
-            onChange={(e) => edit({ ...tariff, vat_pct: e.target.valueAsNumber })}
-          />
-          %
-        </label>
-        <div className="mt-2">
-          <PriceTable prices={tariff.prices} today={today} onChange={(prices) => edit({ ...tariff, prices })} />
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3">
-        <button className="btn btn-primary" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending && <span className="spinner" aria-hidden="true" />}
-          Guardar tarifário
-        </button>
-        {dirty && (
-          <button className="btn" onClick={() => setDraft(null)}>
-            Descartar alterações
-          </button>
+    <Paper
+      variant="outlined"
+      role="region"
+      aria-label="Guardar tarifário"
+      sx={{ position: t.dirty ? 'sticky' : 'static', bottom: { xs: 8, md: 16 }, zIndex: 2, p: 1.5, mt: 2, borderRadius: 3, borderColor: t.dirty ? 'warning.main' : 'divider', boxShadow: t.dirty ? 6 : 0 }}
+    >
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { xs: 'stretch', sm: 'center' }, justifyContent: 'space-between' }}>
+        <Box>{t.dirty ? <Dirty /> : t.justSaved && !t.error && <Saved />}</Box>
+        {t.dirty && (
+          <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
+            <Button onClick={t.discard}>Descartar alterações</Button>
+            <Button variant="contained" loading={t.save.isPending} onClick={() => t.save.mutate()}>
+              Guardar tarifário
+            </Button>
+          </Stack>
         )}
-        <ErrorBox message={error} />
-      </div>
-    </>
+      </Stack>
+      {t.error && (
+        <Alert severity="error" sx={{ mt: 1.5 }}>
+          {t.error}
+        </Alert>
+      )}
+    </Paper>
+  )
+}
+
+function TariffTab({ t, tariff }: { t: TariffDraft; tariff: Tariff }) {
+  return (
+    <Section title={`Tarifário · ${tariff.name}`}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center', justifyContent: 'space-between', mb: 2.5 }}>
+        <Hint sx={{ flex: '1 1 240px' }}>Horas de vazio, cheias e ponta por estação. Corrija aqui se a EDA as alterar.</Hint>
+        <ConfirmButton
+          size="small"
+          variant="outlined"
+          question={`Repor o tarifário EDA?${t.dirty ? ' As alterações por guardar perdem-se.' : ''}`}
+          loading={t.reset.isPending}
+          onConfirm={() => t.reset.mutate()}
+        >
+          Repor EDA
+        </ConfirmButton>
+      </Box>
+      <TariffEditor tariff={tariff} onChange={t.edit} />
+    </Section>
+  )
+}
+
+function PricesTab({ t, tariff }: { t: TariffDraft; tariff: Tariff }) {
+  const { year, month, day } = azoresNow()
+  const today = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  return (
+    <Section title="Preços (sem IVA)">
+      <Hint sx={{ mb: 2 }}>Cada preço vale a partir da data indicada; o mais recente já em vigor é usado no custo das cargas em Casa.</Hint>
+      <TextField
+        label="IVA"
+        type="number"
+        value={Number.isFinite(tariff.vat_pct) ? tariff.vat_pct : ''}
+        onChange={(e) => t.edit({ ...tariff, vat_pct: e.target.value === '' ? NaN : Number(e.target.value) })}
+        sx={{ width: 140, mb: 2.5 }}
+        slotProps={{ htmlInput: { 'aria-label': 'IVA (%)', min: 0, max: 100, step: 'any' }, input: { endAdornment: <InputAdornment position="end">%</InputAdornment> } }}
+      />
+      <PriceTable prices={tariff.prices} today={today} vatPct={tariff.vat_pct} onChange={(prices) => t.edit({ ...tariff, prices })} />
+    </Section>
   )
 }
 
 export default function Automacao() {
+  const [params, setParams] = useSearchParams()
+  const raw = params.get('tab')
+  const tab: TabValue = TABS.some((x) => x.value === raw) ? (raw as TabValue) : 'regras'
   const automation = useQuery({ queryKey: ['automation'], queryFn: () => apiGet<Automation>('/api/automation') })
-  const tariff = useQuery({ queryKey: ['tariff'], queryFn: () => apiGet<Tariff>('/api/tariff') })
+  const tariffQ = useQuery({ queryKey: ['tariff'], queryFn: () => apiGet<Tariff>('/api/tariff') })
   const events = useQuery({
     queryKey: ['events', 7],
     queryFn: () => apiGet<ScheduleEvent[]>('/api/tariff/events?days=7'),
@@ -243,24 +282,71 @@ export default function Automacao() {
     queryFn: () => apiGet<Activity[]>('/api/activity?limit=100'),
     refetchInterval: 30_000,
   })
+  const t = useTariffDraft(tariffQ.data)
+
+  const a = automation.data
+  const subtitle = a
+    ? `${a.enabled ? 'Automação ativa' : 'Automação desligada'} · desvio ${a.offset_min} min · ${a.battery_limit_enabled ? `limite ${a.battery_limit} %` : 'sem limite'}`
+    : undefined
+  const tariffError = tariffQ.isError && <Alert severity="error">Não foi possível obter o tarifário.</Alert>
 
   return (
-    <section className="grid gap-[14px]">
-      <h1 className="text-xl font-bold">Automação</h1>
-      {automation.isError && <div className="card text-danger-ink">Não foi possível obter as definições da automação.</div>}
-      {automation.data && <SettingsCard saved={automation.data} />}
-      {tariff.isError && <div className="card text-danger-ink">Não foi possível obter o tarifário.</div>}
-      {tariff.data && <TariffCard saved={tariff.data} />}
-      <div className="card">
-        <div className="label">Próximos eventos · 7 dias</div>
-        <EventsList events={events.data ?? []} />
-      </div>
-      <div className="card">
-        <div className="label">Registo de atividade</div>
-        <div className="max-h-96 overflow-y-auto">
-          <ActivityList items={activity.data ?? []} />
-        </div>
-      </div>
-    </section>
+    <Box component="section" sx={{ minWidth: 0 }}>
+      <PageHeader title="Automação" subtitle={subtitle} />
+      <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2.5 }}>
+        <Tabs
+          value={tab}
+          onChange={(_, v: TabValue) => setParams((p) => {
+            const next = new URLSearchParams(p)
+            if (v === 'regras') next.delete('tab')
+            else next.set('tab', v)
+            return next
+          }, { replace: true })}
+          variant="scrollable"
+          scrollButtons="auto"
+          allowScrollButtonsMobile
+          aria-label="Secções da automação"
+        >
+          {TABS.map((x) => (
+            <Tab
+              key={x.value}
+              value={x.value}
+              id={`auto-tab-${x.value}`}
+              aria-controls={`auto-panel-${x.value}`}
+              label={
+                t.dirty && (x.value === 'tarifario' || x.value === 'precos') ? (
+                  <Badge color="warning" variant="dot" sx={{ '& .MuiBadge-badge': { right: -6 } }}>
+                    {x.label}
+                  </Badge>
+                ) : (
+                  x.label
+                )
+              }
+            />
+          ))}
+        </Tabs>
+      </Box>
+
+      <Box role="tabpanel" id={`auto-panel-${tab}`} aria-labelledby={`auto-tab-${tab}`}>
+        {tab === 'regras' && (
+          <Stack spacing={2}>
+            {automation.isError && <Alert severity="error">Não foi possível obter as definições da automação.</Alert>}
+            {a && <SettingsCard saved={a} />}
+            <Section title="Próximos eventos · 7 dias">
+              <EventsList events={events.data ?? []} />
+            </Section>
+          </Stack>
+        )}
+        {tab === 'tarifario' && (tariffError || (t.tariff && <TariffTab t={t} tariff={t.tariff} />))}
+        {tab === 'precos' && (tariffError || (t.tariff && <PricesTab t={t} tariff={t.tariff} />))}
+        {tab === 'atividade' && (
+          <Section title="Registo de atividade">
+            <ActivityList items={activity.data ?? []} />
+          </Section>
+        )}
+      </Box>
+
+      <TariffSaveBar t={t} />
+    </Box>
   )
 }

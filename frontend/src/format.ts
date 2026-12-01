@@ -32,3 +32,10 @@ const numFmt = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 1, maximum
 export const fmtNum = (n: number): string => numFmt.format(n)
 /** Date and hour: 12/11/2026 09h05. */
 export const fmtDateTime = (d: Date | string): string => `${fmtDate(d)} ${fmtHour(d)}`
+
+/** "agora mesmo" / "há 12 min" / "há 2 h"; null stays null (age unknown). */
+export function ageText(min: number | null): string | null {
+  if (min === null) return null
+  if (min < 1) return 'agora mesmo'
+  return min < 60 ? `há ${min} min` : `há ${Math.floor(min / 60)} h`
+}

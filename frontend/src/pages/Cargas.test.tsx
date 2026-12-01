@@ -42,6 +42,11 @@ function setup() {
   return f
 }
 
+/** Pretends to be a phone: MUI's useMediaQuery(down('sm')) then matches. */
+function phone() {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }))
+}
+
 describe('Cargas', () => {
   it('renders a badge for unknown and unset places', async () => {
     charges.push(
@@ -85,5 +90,16 @@ describe('Cargas', () => {
     const post = f.mock.calls.find((c) => c[1]?.method === 'POST')!
     expect(post[0]).toBe('/api/charges/recalculate')
     expect(JSON.parse(post[1]!.body as string)).toEqual({ since: '2026-10-01' })
+  })
+
+  it('shows one card per charge on a phone, tap to see the curve', async () => {
+    phone()
+    setup()
+    const card = (await screen.findByText('Lagoa')).closest('[aria-expanded]')!
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(card.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.keyDown(card, { key: 'Enter' })
+    expect(await screen.findByText('curva 1')).toBeTruthy()
+    expect(card.getAttribute('aria-expanded')).toBe('true')
   })
 })

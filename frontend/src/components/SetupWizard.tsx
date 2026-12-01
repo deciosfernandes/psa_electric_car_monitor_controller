@@ -1,5 +1,17 @@
+import CheckCircleOutlined from '@mui/icons-material/CheckCircleOutlined'
+import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
+import Link from '@mui/material/Link'
+import Stack from '@mui/material/Stack'
+import Step from '@mui/material/Step'
+import StepLabel from '@mui/material/StepLabel'
+import Stepper from '@mui/material/Stepper'
+import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { apiGet, apiSend } from '../api'
 
 interface SetupState {
@@ -25,11 +37,33 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Erro inespe
 
 function Err({ message }: { message: string | null }) {
   return message ? (
-    <div role="alert" className="mt-2 rounded-[9px] bg-danger-soft px-3 py-2 text-xs font-semibold text-danger-ink">
+    <Alert severity="error" sx={{ mt: 1.5 }}>
       {message}
-    </div>
+    </Alert>
   ) : null
 }
+
+/** One wizard step: fields in one column on phones, two from md up; actions below. */
+function StepForm({ onSubmit, cols = 2, actions, children }: { onSubmit: () => void; cols?: 1 | 2; actions: ReactNode; children: ReactNode }) {
+  return (
+    <Box
+      component="form"
+      autoComplete="off"
+      noValidate
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault()
+        onSubmit()
+      }}
+    >
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: cols === 2 ? '1fr 1fr' : '1fr' }, maxWidth: cols === 2 ? 720 : 480 }}>{children}</Box>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 2.5 }}>
+        {actions}
+      </Stack>
+    </Box>
+  )
+}
+
+const STEPS = ['Credenciais', 'Código manual', 'SMS e PIN']
 
 /** PSA account setup: credentials -> (manual code) -> SMS + PIN -> done. Secrets live only in local state. */
 export function SetupWizard() {
@@ -89,157 +123,128 @@ export function SetupWizard() {
   const safeUrl = manualUrl?.startsWith('https://') ? manualUrl : null
   const formOk = form.email.trim() !== '' && form.password !== ''
 
-  if (state.isError) return <div className="text-danger-ink">Não foi possível obter o estado da conta PSA.</div>
+  if (state.isError) return <Alert severity="error">Não foi possível obter o estado da conta PSA.</Alert>
   if (!state.data) return null
 
   if (done) {
     return (
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="rounded-full bg-ok-soft px-2 py-0.5 text-[11px] font-semibold text-ok-ink">Ligada</span>
-        <span className="text-[13px]">
-          VIN: <span className="font-semibold">{state.data.vin ?? '—'}</span>
-        </span>
-        <button
-          className="btn"
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { xs: 'flex-start', sm: 'center' } }}>
+        <Chip color="success" icon={<CheckCircleOutlined />} label="Ligada" />
+        <Typography variant="body2" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+          VIN:{' '}
+          <Box component="span" sx={{ fontWeight: 600, fontFamily: 'monospace' }}>
+            {state.data.vin ?? '—'}
+          </Box>
+        </Typography>
+        <Button
+          variant="outlined"
           onClick={() => {
             setReconfigure(true)
             setStep(1)
           }}
         >
           Refazer ligação
-        </button>
-      </div>
+        </Button>
+      </Stack>
     )
   }
 
   return (
-    <div>
-      <ol className="mb-3 flex flex-wrap gap-2 text-[11px] font-semibold text-muted">
-        {['1. Credenciais', '2. Código manual', '3. SMS e PIN'].map((t, i) => (
-          <li key={t} className={step === i + 1 ? 'rounded-full bg-primary-soft px-2 py-0.5 text-primary-ink' : 'px-2 py-0.5'} aria-current={step === i + 1 ? 'step' : undefined}>
-            {t}
-          </li>
+    <Box>
+      <Stepper activeStep={step - 1} alternativeLabel sx={{ mb: 3, maxWidth: 560 }}>
+        {STEPS.map((t, i) => (
+          <Step key={t} completed={step > i + 1 && !(i === 1 && !safeUrl)}>
+            <StepLabel optional={i === 1 ? <Typography variant="caption">Se necessário</Typography> : undefined}>{t}</StepLabel>
+          </Step>
         ))}
-      </ol>
+      </Stepper>
 
       {step === 1 && (
-        <form
-          autoComplete="off"
-          className="grid gap-3 md:grid-cols-2"
-          onSubmit={(e) => {
-            e.preventDefault()
-            login.mutate()
-          }}
+        <StepForm
+          onSubmit={() => formOk && !login.isPending && login.mutate()}
+          actions={
+            <>
+              <Button variant="contained" type="submit" disabled={!formOk} loading={login.isPending}>
+                Iniciar sessão
+              </Button>
+              {reconfigure && <Button onClick={() => setReconfigure(false)}>Cancelar</Button>}
+            </>
+          }
         >
-          <label className="block text-xs font-semibold">
-            Aplicação
-            <select className="field mt-1" value={form.app_name} onChange={(e) => setForm({ ...form, app_name: e.target.value })}>
-              {APPS.map((a) => (
-                <option key={a.value} value={a.value}>
-                  {a.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block text-xs font-semibold">
-            País
-            <input className="field mt-1" maxLength={2} autoComplete="off" value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value.toUpperCase() })} />
-          </label>
-          <label className="block text-xs font-semibold">
-            Email da conta
-            <input type="email" className="field mt-1" autoComplete="off" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          </label>
-          <label className="block text-xs font-semibold">
-            Palavra-passe da conta
-            <input type="password" className="field mt-1" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-          </label>
-          <div className="md:col-span-2">
-            <button className="btn btn-primary" type="submit" disabled={!formOk || login.isPending}>
-              {login.isPending && <span className="spinner" aria-hidden="true" />}
-              Iniciar sessão
-            </button>
-            {reconfigure && (
-              <button type="button" className="btn ml-2" onClick={() => setReconfigure(false)}>
-                Cancelar
-              </button>
-            )}
-            <Err message={login.isError ? errorText(login.error) : loginFailed} />
-          </div>
-        </form>
+          <TextField select label="Aplicação" slotProps={{ select: { native: true } }} value={form.app_name} onChange={(e) => setForm({ ...form, app_name: e.target.value })}>
+            {APPS.map((a) => (
+              <option key={a.value} value={a.value}>
+                {a.label}
+              </option>
+            ))}
+          </TextField>
+          <TextField
+            label="País"
+            autoComplete="off"
+            slotProps={{ htmlInput: { maxLength: 2 } }}
+            helperText="Código de 2 letras (ex.: PT)"
+            value={form.country}
+            onChange={(e) => setForm({ ...form, country: e.target.value.toUpperCase() })}
+          />
+          <TextField label="Email da conta" type="email" autoComplete="off" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          <TextField label="Palavra-passe da conta" type="password" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+        </StepForm>
       )}
+      {step === 1 && <Err message={login.isError ? errorText(login.error) : loginFailed} />}
 
       {step === 2 && (
-        <form
-          autoComplete="off"
-          className="grid gap-3"
-          onSubmit={(e) => {
-            e.preventDefault()
-            sendCode.mutate()
-          }}
+        <StepForm
+          cols={1}
+          onSubmit={() => code.trim() !== '' && !sendCode.isPending && sendCode.mutate()}
+          actions={
+            <>
+              <Button variant="contained" type="submit" disabled={code.trim() === ''} loading={sendCode.isPending}>
+                Confirmar código
+              </Button>
+              <Button onClick={() => setStep(1)}>Voltar</Button>
+            </>
+          }
         >
-          <p className="text-[13px]">
+          <Typography variant="body2">
             O login automático não foi possível{note ? ` (${note})` : ''}.{' '}
             {safeUrl && (
-              <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary-ink underline">
+              <Link href={safeUrl} target="_blank" rel="noopener noreferrer" sx={{ fontWeight: 600 }}>
                 Abrir a página de login da PSA
-              </a>
+              </Link>
             )}{' '}
             num novo separador, inicie sessão e cole abaixo o código que obtiver.
-          </p>
-          <label className="block text-xs font-semibold">
-            Código
-            <input className="field mt-1" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} />
-          </label>
-          <div>
-            <button className="btn btn-primary" type="submit" disabled={code.trim() === '' || sendCode.isPending}>
-              {sendCode.isPending && <span className="spinner" aria-hidden="true" />}
-              Confirmar código
-            </button>
-            <button type="button" className="btn ml-2" onClick={() => setStep(1)}>
-              Voltar
-            </button>
-            <Err message={sendCode.isError ? errorText(sendCode.error) : null} />
-          </div>
-        </form>
+          </Typography>
+          <TextField label="Código" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} />
+        </StepForm>
       )}
+      {step === 2 && <Err message={sendCode.isError ? errorText(sendCode.error) : null} />}
 
       {step === 3 && (
-        <form
-          autoComplete="off"
-          className="grid gap-3 md:grid-cols-2"
-          onSubmit={(e) => {
-            e.preventDefault()
-            otp.mutate()
-          }}
-        >
-          <div className="md:col-span-2">
-            <button type="button" className="btn" disabled={sendSms.isPending} onClick={() => sendSms.mutate()}>
-              {sendSms.isPending && <span className="spinner" aria-hidden="true" />}
+        <>
+          <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 2.5 }}>
+            <Button variant="outlined" loading={sendSms.isPending} onClick={() => sendSms.mutate()}>
               {smsSent ? 'Reenviar SMS' : 'Enviar SMS'}
-            </button>
-            {smsSent && <span className="ml-2 text-xs font-semibold text-ok-ink">SMS pedido</span>}
-            <Err message={sendSms.isError ? errorText(sendSms.error) : null} />
-          </div>
-          <label className="block text-xs font-semibold">
-            Código SMS
-            <input className="field mt-1" inputMode="numeric" autoComplete="off" value={sms} onChange={(e) => setSms(e.target.value)} />
-          </label>
-          <label className="block text-xs font-semibold">
-            PIN da aplicação
-            <input type="password" className="field mt-1" inputMode="numeric" autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} />
-          </label>
-          <div className="md:col-span-2">
-            <button className="btn btn-primary" type="submit" disabled={sms.trim() === '' || pin === '' || otp.isPending}>
-              {otp.isPending && <span className="spinner" aria-hidden="true" />}
-              Ativar
-            </button>
-            <button type="button" className="btn ml-2" onClick={() => setStep(safeUrl ? 2 : 1)}>
-              Voltar
-            </button>
-            <Err message={otp.isError ? errorText(otp.error) : null} />
-          </div>
-        </form>
+            </Button>
+            {smsSent && <Chip size="small" color="success" variant="outlined" label="SMS pedido" />}
+          </Stack>
+          <Err message={sendSms.isError ? errorText(sendSms.error) : null} />
+          <StepForm
+            onSubmit={() => sms.trim() !== '' && pin !== '' && !otp.isPending && otp.mutate()}
+            actions={
+              <>
+                <Button variant="contained" type="submit" disabled={sms.trim() === '' || pin === ''} loading={otp.isPending}>
+                  Ativar
+                </Button>
+                <Button onClick={() => setStep(safeUrl ? 2 : 1)}>Voltar</Button>
+              </>
+            }
+          >
+            <TextField label="Código SMS" autoComplete="off" slotProps={{ htmlInput: { inputMode: 'numeric' } }} value={sms} onChange={(e) => setSms(e.target.value)} />
+            <TextField label="PIN da aplicação" type="password" autoComplete="off" slotProps={{ htmlInput: { inputMode: 'numeric' } }} value={pin} onChange={(e) => setPin(e.target.value)} />
+          </StepForm>
+          <Err message={otp.isError ? errorText(otp.error) : null} />
+        </>
       )}
-    </div>
+    </Box>
   )
 }

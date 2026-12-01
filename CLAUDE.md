@@ -119,8 +119,13 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
 
 ## Architecture (frontend/src)
 
-`main.tsx`/`App.tsx` (router, react-query), `api.ts` (fetch wrapper adding `X-PSACC`), `useStatus.ts`,
-`layout/` (Shell + fixed left Sidebar), `pages/` (Painel, Automacao, Controlo, Definicoes, Login, Cargas, Viagens,
-Consumo), `components/` (TariffEditor, SetupWizard, PlacesEditor (Definicoes → Locais), MiniMap, charts, lists),
-`lib/` (tariff and pill helpers), `format.ts` (pt-PT formatting). MiniMap uses plain leaflet on purpose: react-leaflet
-is not used because its Hippocratic License conflicts with this project's GPL-3.0. Tests are vitest + Testing Library next to the code.
+UI is Material UI (MUI v9, Emotion; no Tailwind): `theme.ts` (near-black dark / light schemes, `colorSchemeSelector:
+'class'`, user picks auto/light/dark in the sidebar car card), `styles.css` only mirrors the palette as CSS vars for
+recharts/leaflet. `main.tsx`/`App.tsx` (theme, router, react-query), `api.ts` (fetch wrapper adding `X-PSACC`),
+`useStatus.ts`, `layout/` (Shell: top bar + temporary drawer below `md`, permanent drawer above; Sidebar with the car
+card: name, SoC, range, data age, MQTT, wake-up, theme), `pages/` (Painel, Automacao and Definicoes with tabs kept in
+`?tab=`, Controlo, Login, Cargas, Viagens, Consumo; Cargas/Viagens switch to card lists on phones), `components/`
+(`ui.tsx` shared primitives: PageHeader, Section, StatCard, CardGrid, Segmented, ConfirmButton, Hint; TariffEditor,
+SetupWizard, PlacesEditor, MiniMap, charts, lists), `lib/` (tariff, slots, period, paging, pill helpers), `format.ts`
+(pt-PT formatting). MiniMap uses plain leaflet on purpose: react-leaflet is not used because its Hippocratic License
+conflicts with this project's GPL-3.0. Tests are vitest + Testing Library next to the code.

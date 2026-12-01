@@ -44,6 +44,11 @@ function setup(trips: unknown[] | ((url: string) => unknown[]), places: unknown[
   return f
 }
 
+/** Pretends to be a phone: MUI's useMediaQuery(down('sm')) then matches. */
+function phone() {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }))
+}
+
 describe('Viagens', () => {
   it('shows a dash for unknown energy', async () => {
     setup([{ ...trip, soc_start: null, soc_end: null, kwh: null, kwh_100km: null }])
@@ -53,7 +58,7 @@ describe('Viagens', () => {
 
   it('shows the month stats', async () => {
     setup([trip])
-    expect(await screen.findByText('14,1 kWh/100 km')).toBeTruthy()
+    expect(await screen.findByText('14,1')).toBeTruthy() // average consumption, unit kWh/100 km beside it
     expect(screen.getByText('43 km')).toBeTruthy()
   })
 
@@ -98,5 +103,15 @@ describe('Viagens', () => {
     expect(screen.getByText('Duração')).toBeTruthy()
     fireEvent.click(screen.getByText('Lagoa').closest('tr')!)
     expect(screen.queryByText(/marcadores/)).toBeNull() // second click collapses
+  })
+
+  it('shows one card per trip on a phone, tap to see the map', async () => {
+    phone()
+    setup([trip])
+    const card = (await screen.findByText('Lagoa')).closest('[aria-expanded]')!
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByText('14,3 kWh/100 km')).toBeTruthy()
+    fireEvent.click(card)
+    expect(screen.getByText('marcadores 2')).toBeTruthy()
   })
 })

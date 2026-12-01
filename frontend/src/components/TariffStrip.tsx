@@ -1,6 +1,9 @@
+import Box from '@mui/material/Box'
+import Stack from '@mui/material/Stack'
 import { useEffect, useState } from 'react'
 import type { PeriodType, Tariff } from '../api'
 import { azoresNow, daySegments, seasonAt } from '../lib/tariff'
+import { Section } from './ui'
 
 const COLOR: Record<PeriodType, string> = { vazio: 'var(--vazio)', cheias: 'var(--cheias)', ponta: 'var(--ponta)' }
 const WEEKDAY = new Intl.DateTimeFormat('pt-PT', { timeZone: 'Atlantic/Azores', weekday: 'long' })
@@ -22,51 +25,68 @@ export function TariffStrip({ tariff }: { tariff: Tariff }) {
   const summary = segments.map((s) => `${s.period} ${clock(s.start)}–${clock(s.end)}`).join(', ')
 
   return (
-    <div className="card">
-      <div className="flex justify-between">
-        <div className="label">
+    <Section
+      title={
+        <>
           Hoje · {WEEKDAY.format(now).split('-')[0]}
           {season && ` · ${season.name.toLowerCase()}`}
-        </div>
-        <div className="text-[11px] text-muted">
+        </>
+      }
+      action={
+        <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', justifyContent: 'flex-end', fontSize: 11, color: 'text.secondary' }}>
           {(['vazio', 'cheias', 'ponta'] as const).map((p) => (
-            <span key={p} className="ml-3">
-              <span style={{ color: COLOR[p] }} aria-hidden="true">
-                ■
-              </span>{' '}
-              {p}
-            </span>
+            <Stack key={p} direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+              <Box aria-hidden="true" sx={{ width: 9, height: 9, borderRadius: 0.5, bgcolor: COLOR[p] }} />
+              <span>{p}</span>
+            </Stack>
           ))}
-        </div>
-      </div>
-      <div className="relative mt-2 h-5 overflow-hidden rounded-[7px] bg-line">
-        <div className="flex h-full" role="img" aria-label={`Períodos de hoje: ${summary}`}>
+        </Stack>
+      }
+    >
+      <Box sx={{ position: 'relative', mt: 0.5, height: 22, borderRadius: 1.5, overflow: 'hidden', bgcolor: 'action.hover' }}>
+        <Box sx={{ display: 'flex', height: '100%' }} role="img" aria-label={`Períodos de hoje: ${summary}`}>
           {segments.map((s) => (
-            <span
+            <Box
+              component="span"
               key={s.start}
               title={`${s.period} · ${clock(s.start)}–${clock(s.end)}`}
-              style={{ width: pct(s.end - s.start), background: COLOR[s.period] }}
+              sx={{ width: pct(s.end - s.start), bgcolor: COLOR[s.period] }}
             />
           ))}
-        </div>
-        <span
+        </Box>
+        <Box
+          component="span"
           data-testid="now-marker"
           title={`Agora · ${clock(minute)}`}
-          className="absolute inset-y-0 w-[3px] -translate-x-1/2 rounded bg-ink ring-1 ring-card"
-          style={{ left: pct(minute) }}
+          sx={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            width: 3,
+            borderRadius: 1,
+            transform: 'translateX(-50%)',
+            bgcolor: 'text.primary',
+            boxShadow: '0 0 0 1px var(--mui-palette-background-paper)',
+            left: pct(minute),
+          }}
         />
-      </div>
-      <div className="relative mt-1 h-3 text-[10px] text-muted">
+      </Box>
+      <Box sx={{ position: 'relative', mt: 0.5, height: 14, fontSize: 10, color: 'text.secondary' }}>
         {ticks.map((m) => (
-          <span
+          <Box
+            component="span"
             key={m}
-            className={`absolute ${m === 0 ? '' : m === 1440 ? '-translate-x-full' : '-translate-x-1/2'}`}
-            style={{ left: pct(m) }}
+            sx={{
+              position: 'absolute',
+              left: pct(m),
+              transform: m === 0 ? 'none' : m === 1440 ? 'translateX(-100%)' : 'translateX(-50%)',
+              whiteSpace: 'nowrap',
+            }}
           >
             {clock(m)}
-          </span>
+          </Box>
         ))}
-      </div>
-    </div>
+      </Box>
+    </Section>
   )
 }

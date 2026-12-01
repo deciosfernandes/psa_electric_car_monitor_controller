@@ -15,7 +15,7 @@ const car = (over: Partial<CarSnapshot> = {}): CarSnapshot => ({
   mileage_km: 37256.4, battery_health: 95, ...over,
 })
 const status = (over: Partial<Status> = {}): Status => ({
-  car: car(), where: 'home', place_name: 'Casa', paused_reason: null, mileage_km: 37256.4, position_age_min: 3, period: 'vazio', next_event: null,
+  car_name: 'Peugeot e-208', car: car(), where: 'home', place_name: 'Casa', paused_reason: null, mileage_km: 37256.4, position_age_min: 3, period: 'vazio', next_event: null,
   automation: { enabled: true, battery_limit_enabled: true, offset_min: 10, battery_limit: 80 }, override: null, last_command: null,
   mqtt_connected: true, psa_connected: true, updated_at: '2026-11-12T10:00:00Z', ...over,
 })

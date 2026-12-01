@@ -1,15 +1,21 @@
+import Button from '@mui/material/Button'
+import Stack from '@mui/material/Stack'
+import Typography from '@mui/material/Typography'
+
 /** Previous/next buttons; hidden when everything fits on one page. */
 export function Pager({ page, hasNext, onPage }: { page: number; hasNext: boolean; onPage: (p: number) => void }) {
   if (page === 0 && !hasNext) return null
   return (
-    <div className="mt-3 flex items-center justify-end gap-2 text-xs">
-      <button className="btn !px-2 !py-1 !text-xs" disabled={page === 0} onClick={() => onPage(page - 1)}>
+    <Stack direction="row" spacing={1} sx={{ mt: 1.5, alignItems: 'center', justifyContent: 'flex-end' }}>
+      <Button size="small" variant="outlined" color="inherit" disabled={page === 0} onClick={() => onPage(page - 1)}>
         Anterior
-      </button>
-      <span className="text-muted">Página {page + 1}</span>
-      <button className="btn !px-2 !py-1 !text-xs" disabled={!hasNext} onClick={() => onPage(page + 1)}>
+      </Button>
+      <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+        Página {page + 1}
+      </Typography>
+      <Button size="small" variant="outlined" color="inherit" disabled={!hasNext} onClick={() => onPage(page + 1)}>
         Seguinte
-      </button>
-    </div>
+      </Button>
+    </Stack>
   )
 }

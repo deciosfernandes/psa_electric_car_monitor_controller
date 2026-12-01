@@ -1,3 +1,5 @@
+import Box from '@mui/material/Box'
+import Typography from '@mui/material/Typography'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import type { ChargeSample } from '../api'
 import { fmtHour, fmtKm, fmtPct } from '../format'
@@ -6,11 +8,17 @@ const TICK = { fill: 'var(--muted)', fontSize: 11 }
 
 /** Battery % (left axis) and charge rate in km/h (right axis) over one charge session. */
 export function ChargeCurve({ samples }: { samples: ChargeSample[] }) {
-  if (samples.length < 2) return <div className="mt-3 text-[13px] text-muted">Sem dados suficientes para a curva.</div>
+  if (samples.length < 2) {
+    return (
+      <Typography variant="body2" sx={{ mt: 1.5, color: 'text.secondary' }}>
+        Sem dados suficientes para a curva.
+      </Typography>
+    )
+  }
   const data = samples.map((s) => ({ t: new Date(s.at).getTime(), soc: s.soc, rate: s.rate_kmh }))
   return (
-    <div className="mt-3">
-      <div className="h-[200px]" role="img" aria-label="Curva de carregamento">
+    <Box sx={{ mt: 1.5 }}>
+      <Box sx={{ height: 200 }} role="img" aria-label="Curva de carregamento">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 6, right: 0, bottom: 0, left: -18 }}>
             <CartesianGrid stroke="var(--border)" vertical={false} />
@@ -26,8 +34,10 @@ export function ChargeCurve({ samples }: { samples: ChargeSample[] }) {
             <Line yAxisId="rate" type="monotone" dataKey="rate" stroke="var(--muted)" strokeWidth={1.5} dot={false} connectNulls isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>
-      </div>
-      <div className="text-[11px] text-muted">Linha colorida: bateria (%) · linha cinzenta: ritmo de carga (km/h)</div>
-    </div>
+      </Box>
+      <Typography variant="caption" component="div" sx={{ color: 'text.secondary' }}>
+        Linha colorida: bateria (%) · linha cinzenta: ritmo de carga (km/h)
+      </Typography>
+    </Box>
   )
 }

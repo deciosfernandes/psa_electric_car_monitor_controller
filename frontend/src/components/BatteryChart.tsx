@@ -1,14 +1,16 @@
+import Box from '@mui/material/Box'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import type { BatterySample } from '../api'
 import { fmtHour, fmtPct } from '../format'
+import { Hint } from './ui'
 
 const TICK = { fill: 'var(--muted)', fontSize: 11 }
 
 export function BatteryChart({ samples }: { samples: BatterySample[] }) {
-  if (samples.length < 2) return <div className="mt-3 text-[13px] text-muted">Ainda sem dados de bateria.</div>
+  if (samples.length < 2) return <Hint sx={{ mt: 1.5 }}>Ainda sem dados de bateria.</Hint>
   const data = samples.map((s) => ({ t: new Date(s.at).getTime(), soc: s.soc }))
   return (
-    <div className="mt-2 h-[170px]" role="img" aria-label="Gráfico da bateria nas últimas 24 horas">
+    <Box sx={{ mt: 1, height: { xs: 170, md: 210 } }} role="img" aria-label="Gráfico da bateria nas últimas 24 horas">
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: -18 }}>
           <defs>
@@ -37,6 +39,6 @@ export function BatteryChart({ samples }: { samples: BatterySample[] }) {
           <Area type="monotone" dataKey="soc" stroke="var(--primary)" strokeWidth={2.5} fill="url(#soc-fill)" isAnimationActive={false} />
         </AreaChart>
       </ResponsiveContainer>
-    </div>
+    </Box>
   )
 }

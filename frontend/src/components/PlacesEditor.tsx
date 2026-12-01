@@ -1,11 +1,25 @@
+import Add from '@mui/icons-material/Add'
+import EditOutlined from '@mui/icons-material/EditOutlined'
+import MyLocation from '@mui/icons-material/MyLocation'
+import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
+import Divider from '@mui/material/Divider'
+import Slider from '@mui/material/Slider'
+import Stack from '@mui/material/Stack'
+import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { Fragment, useState, type FormEvent } from 'react'
 import { apiGet, apiSend, type Place } from '../api'
 import { useStatus } from '../useStatus'
 import { MiniMap } from './MiniMap'
-import { ageText } from './PainelCards'
+import { ageText } from '../format'
+import { ConfirmButton, Hint, Section } from './ui'
 
 const KIND_TEXT = { home: 'Casa', work: 'Trabalho', other: 'Outro' } as const
+const KIND_COLOR = { home: 'primary', work: 'secondary', other: 'default' } as const
 const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Erro inesperado')
 
 // Map starts over Casa (else Trabalho, else Ponta Delgada) until a point is chosen.
@@ -42,52 +56,88 @@ export function PlacesEditor() {
   const error = [save, remove, fromCar].find((m) => m.isError)?.error
   const set = (patch: Partial<Place>) => setDraft((d) => (d ? { ...d, ...patch } : d))
   const busy = save.isPending || fromCar.isPending
+  const list = places.data ?? []
 
   return (
-    <div className="card">
-      <div className="flex items-center justify-between">
-        <div className="label">Locais</div>
-        {!draft && (
-          <button className="btn" onClick={() => open(blank(places.data))}>
+    <Section
+      title="Locais"
+      action={
+        !draft && (
+          <Button variant="outlined" size="small" startIcon={<Add />} onClick={() => open(blank(places.data))}>
             Adicionar local
-          </button>
-        )}
-      </div>
-      <ul className="mt-3 grid gap-2">
-        {places.data?.map((p) => (
-          <li key={p.id} className="flex flex-wrap items-center gap-2 text-[13px]">
-            <b>{p.name}</b>
-            <span className="rounded-full bg-line px-2 py-0.5 text-[11px] font-semibold">{KIND_TEXT[p.kind]}</span>
-            <span className="text-muted">
-              {p.radius_m} m{p.price_eur_kwh != null && ` · ${p.price_eur_kwh} €/kWh`}
-            </span>
-            <button className="btn !py-1 !text-xs" onClick={() => open(p)}>
-              Editar
-            </button>
-            <button className="btn !py-1 !text-xs" disabled={remove.isPending} onClick={() => p.id !== null && remove.mutate(p.id)}>
-              Remover
-            </button>
-          </li>
-        ))}
-        {places.data?.length === 0 && !draft && <li className="text-xs text-muted">Sem locais definidos.</li>}
-      </ul>
+          </Button>
+        )
+      }
+    >
+      <Hint sx={{ mb: 1.5 }}>A automação tarifária aplica-se em Casa; o preço por kWh só se define para locais do tipo Outro.</Hint>
+      {places.isError && <Hint sx={{ color: 'error.main' }}>Não foi possível obter os locais.</Hint>}
+      {list.length > 0 && (
+        <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, border: 1, borderColor: 'divider', borderRadius: 2.5 }}>
+          {list.map((p, i) => (
+            <Fragment key={p.id}>
+              {i > 0 && <Divider component="li" aria-hidden="true" />}
+              <Box
+                component="li"
+                sx={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: 1,
+                  px: 1.5,
+                  py: 1,
+                  bgcolor: draft?.id === p.id ? 'action.selected' : undefined,
+                }}
+              >
+                <Box sx={{ flex: '1 1 180px', minWidth: 0 }}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
+                    <Typography sx={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</Typography>
+                    <Chip size="small" variant="outlined" color={KIND_COLOR[p.kind]} label={KIND_TEXT[p.kind]} />
+                  </Stack>
+                  <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                    Raio {p.radius_m} m{p.price_eur_kwh != null && ` · ${p.price_eur_kwh} €/kWh`}
+                  </Typography>
+                </Box>
+                <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+                  <Button size="small" startIcon={<EditOutlined />} onClick={() => open(p)}>
+                    Editar
+                  </Button>
+                  <ConfirmButton
+                    size="small"
+                    color="error"
+                    question={`Remover ${p.name}?`}
+                    disabled={remove.isPending}
+                    onConfirm={() => p.id !== null && remove.mutate(p.id)}
+                  >
+                    Remover
+                  </ConfirmButton>
+                </Stack>
+              </Box>
+            </Fragment>
+          ))}
+        </Box>
+      )}
+      {places.data?.length === 0 && !draft && <Hint>Sem locais definidos.</Hint>}
+
       {draft && (
-        <form
-          className="mt-4 grid gap-3 border-t border-line pt-4"
-          onSubmit={(e) => {
+        <Box
+          component="form"
+          noValidate
+          onSubmit={(e: FormEvent) => {
             e.preventDefault()
-            save.mutate(draft)
+            if (draft.name.trim() !== '' && !busy) save.mutate(draft)
           }}
+          sx={{ mt: 2, pt: 2, borderTop: 1, borderColor: 'divider' }}
         >
-          <div className="grid gap-3 md:grid-cols-2">
-            <label className="block text-xs font-semibold">
-              Nome
-              <input className="field mt-1" maxLength={60} value={draft.name} onChange={(e) => set({ name: e.target.value })} />
-            </label>
-            <label className="block text-xs font-semibold">
-              Tipo
-              <select
-                className="field mt-1"
+          <Typography variant="h3" sx={{ mb: 2 }}>
+            {draft.id === null ? 'Novo local' : `Editar ${draft.name || 'local'}`}
+          </Typography>
+          <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', md: 'minmax(260px, 1fr) 1.4fr' }, alignItems: 'start' }}>
+            <Stack spacing={2} sx={{ minWidth: 0 }}>
+              <TextField label="Nome" slotProps={{ htmlInput: { maxLength: 60 } }} value={draft.name} onChange={(e) => set({ name: e.target.value })} />
+              <TextField
+                select
+                label="Tipo"
+                slotProps={{ select: { native: true } }}
                 value={draft.kind}
                 onChange={(e) => {
                   const kind = e.target.value as Place['kind']
@@ -99,50 +149,66 @@ export function PlacesEditor() {
                     {t}
                   </option>
                 ))}
-              </select>
-            </label>
-          </div>
-          <label className="block text-xs font-semibold">
-            Raio: {draft.radius_m} m
-            <input type="range" min={25} max={2000} step={25} className="mt-1 block w-full" value={draft.radius_m} onChange={(e) => set({ radius_m: Number(e.target.value) })} />
-          </label>
-          {draft.kind === 'other' && (
-            <label className="block text-xs font-semibold">
-              Preço (€/kWh)
-              <input
-                type="number"
-                min={0}
-                step={0.01}
-                className="field mt-1 !w-40"
-                value={draft.price_eur_kwh ?? ''}
-                onChange={(e) => set({ price_eur_kwh: e.target.value === '' ? null : Number(e.target.value) })}
-              />
-            </label>
-          )}
-          <MiniMap markers={[{ lat: draft.lat, lon: draft.lon }]} radiusM={draft.radius_m} onPick={(lat, lon) => set({ lat, lon })} />
-          <div className="text-xs text-muted">
-            Clique no mapa para definir o ponto ({draft.lat.toFixed(5)}, {draft.lon.toFixed(5)}).
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button className="btn btn-primary" type="submit" disabled={draft.name.trim() === '' || busy}>
+              </TextField>
+              <Box sx={{ px: 0.5 }}>
+                <Typography id="place-radius-label" variant="body2" sx={{ fontWeight: 600 }}>
+                  Raio: {draft.radius_m} m
+                </Typography>
+                <Slider
+                  aria-labelledby="place-radius-label"
+                  min={25}
+                  max={2000}
+                  step={25}
+                  value={draft.radius_m}
+                  valueLabelDisplay="auto"
+                  valueLabelFormat={(v) => `${v} m`}
+                  onChange={(_, v) => set({ radius_m: v as number })}
+                />
+              </Box>
+              {draft.kind === 'other' && (
+                <TextField
+                  label="Preço (€/kWh)"
+                  type="number"
+                  slotProps={{ htmlInput: { min: 0, step: 0.01 } }}
+                  value={draft.price_eur_kwh ?? ''}
+                  onChange={(e) => set({ price_eur_kwh: e.target.value === '' ? null : Number(e.target.value) })}
+                />
+              )}
+            </Stack>
+            <Box sx={{ minWidth: 0 }}>
+              <Box sx={{ width: '100%', borderRadius: 2.5, overflow: 'hidden' }}>
+                <MiniMap markers={[{ lat: draft.lat, lon: draft.lon }]} radiusM={draft.radius_m} onPick={(lat, lon) => set({ lat, lon })} />
+              </Box>
+              <Hint sx={{ mt: 1, fontSize: 12 }}>
+                Clique no mapa para definir o ponto ({draft.lat.toFixed(5)}, {draft.lon.toFixed(5)}).
+              </Hint>
+            </Box>
+          </Box>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} useFlexGap sx={{ mt: 2.5, flexWrap: 'wrap' }}>
+            <Button variant="contained" type="submit" disabled={draft.name.trim() === '' || fromCar.isPending} loading={save.isPending}>
               Guardar
-            </button>
+            </Button>
             {draft.id === null && (
-              <button type="button" className="btn" disabled={draft.name.trim() === '' || busy} onClick={() => fromCar.mutate(draft)}>
+              <Button
+                variant="outlined"
+                startIcon={<MyLocation />}
+                disabled={draft.name.trim() === '' || save.isPending}
+                loading={fromCar.isPending}
+                onClick={() => fromCar.mutate(draft)}
+                sx={{ whiteSpace: 'normal' }}
+              >
                 Usar posição atual do carro{age && ` (${age})`}
-              </button>
+              </Button>
             )}
-            <button type="button" className="btn" onClick={() => open(null)}>
-              Cancelar
-            </button>
-          </div>
-        </form>
+            <Button onClick={() => open(null)}>Cancelar</Button>
+          </Stack>
+        </Box>
       )}
       {error != null && (
-        <div role="alert" className="mt-2 rounded-[9px] bg-danger-soft px-3 py-2 text-xs font-semibold text-danger-ink">
+        <Alert severity="error" sx={{ mt: 2 }}>
           {errorText(error)}
-        </div>
+        </Alert>
       )}
-    </div>
+    </Section>
   )
 }
