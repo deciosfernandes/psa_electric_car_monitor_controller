@@ -659,6 +659,17 @@ def label_trips(place: Place) -> int:
     return changed
 
 
+def delete_trip(vin: str, trip_id: int) -> bool:
+    """False also when the trip belongs to another car (trip ids are global)."""
+    with _session() as s:
+        row = s.get(TripRow, trip_id)
+        if row is None or row.vin != vin:
+            return False
+        s.delete(row)
+        s.commit()
+        return True
+
+
 def trips(vin: str, limit: int, offset: int = 0) -> list[Trip]:
     """Newest first."""
     with _session() as s:
@@ -759,6 +770,9 @@ class CarStore:
 
     def trips(self, limit: int, offset: int = 0) -> list[Trip]:
         return trips(self.vin, limit, offset)
+
+    def delete_trip(self, trip_id: int) -> bool:
+        return delete_trip(self.vin, trip_id)
 
 
 def for_car(vin: str) -> CarStore:

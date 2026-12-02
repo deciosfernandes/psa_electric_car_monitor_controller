@@ -117,6 +117,14 @@ def trips(
     return to_json(rows[offset : offset + limit])
 
 
+@router.delete("/trips/{trip_id}")
+def delete_trip(trip_id: int, cars: CarStore = _CAR) -> dict:
+    """For trips the detector got wrong (e.g. several legs joined): they cannot be recomputed."""
+    if not cars.delete_trip(trip_id):
+        raise HTTPException(status_code=404, detail=i18n.t("history.trip_not_found"))
+    return {"ok": True}
+
+
 @router.get("/consumption")
 def consumption(start: date | None = None, end: date | None = None, cars: CarStore = _CAR) -> dict:
     """Driving and charging over [start, end] (Azores days, inclusive; default the last 30 days).

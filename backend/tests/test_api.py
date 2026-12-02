@@ -820,3 +820,18 @@ def test_clearing_override_on_migrated_other_session_uses_current_place_price(lo
     assert logged.put(url, json={"eur_kwh": 0.5}).json()["cost_eur"] == pytest.approx(11.5)
     r = logged.put(url, json={"eur_kwh": None}).json()
     assert r["cost_eur"] == pytest.approx(6.9) and r["place_price_eur_kwh"] == 0.3
+
+
+def test_delete_trip(logged):
+    from psacc.history.trips import Trip
+
+    now = datetime.now(timezone.utc)
+    kept, gone = (CAR.save_trip(Trip(departed_at=now - timedelta(hours=h + 1), arrived_at=now - timedelta(hours=h),
+                                     from_kind="home", to_kind="work", km=10)) for h in (1, 3))
+    other = store.for_car("OTHERVIN").save_trip(Trip(departed_at=now, arrived_at=now, from_kind="home",
+                                                     to_kind="home", km=1))
+    assert logged.delete(f"/api/trips/{gone.id}").json() == {"ok": True}
+    assert [t["id"] for t in logged.get("/api/trips").json()] == [kept.id]
+    assert logged.delete(f"/api/trips/{gone.id}").status_code == 404
+    assert logged.delete(f"/api/trips/{other.id}").status_code == 404  # another car's trip
+    assert store.for_car("OTHERVIN").trips(10) == [other]

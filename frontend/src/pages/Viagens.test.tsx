@@ -28,7 +28,7 @@ const consumption = {
 
 function setup(trips: unknown[] | ((url: string) => unknown[]), places: unknown[] = []) {
   const f = vi.fn(async (url: string, init?: RequestInit) => {
-    const body = init?.method === 'POST'
+    const body = init?.method === 'POST' || init?.method === 'DELETE'
       ? {}
       : url.startsWith('/api/consumption')
         ? consumption
@@ -114,6 +114,15 @@ describe('Viagens', () => {
     expect(screen.getByText('Duração')).toBeTruthy()
     fireEvent.click(screen.getByText('Lagoa').closest('tr')!)
     expect(screen.queryByText(/marcadores/)).toBeNull() // second click collapses
+  })
+
+  it('deletes a trip after confirming', async () => {
+    const f = setup([trip])
+    fireEvent.click((await screen.findByText('Lagoa')).closest('tr')!)
+    fireEvent.click(screen.getByText('Apagar viagem'))
+    fireEvent.click(screen.getByText('Sim'))
+    await waitFor(() => expect(f.mock.calls.some((c) => c[1]?.method === 'DELETE')).toBe(true))
+    expect(f.mock.calls.find((c) => c[1]?.method === 'DELETE')![0]).toBe('/api/trips/1')
   })
 
   it('shows one card per trip on a phone, tap to see the map', async () => {

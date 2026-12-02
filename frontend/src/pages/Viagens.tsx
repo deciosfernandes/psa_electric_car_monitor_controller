@@ -22,7 +22,7 @@ import { MiniMap, type LatLon } from '../components/MiniMap'
 import { MonthNav } from '../components/MonthNav'
 import { Pager } from '../components/Pager'
 import { PlaceBadge } from '../components/PlaceBadge'
-import { CardGrid, Hint, PageHeader, StatCard } from '../components/ui'
+import { CardGrid, ConfirmButton, Hint, PageHeader, StatCard } from '../components/ui'
 import { consumptionUnit, distanceUnit, distanceValue, fmtConsumption, fmtDate, fmtDistance, fmtHour, fmtNum, fmtPct, per100Value } from '../format'
 import { useT, type TFunction } from '../i18n'
 import { PAGE_SIZE, pageQuery } from '../lib/paging'
@@ -175,6 +175,15 @@ export default function Viagens() {
   const places = useQuery({ queryKey: ['places'], queryFn: () => apiGet<Place[]>('/api/places') })
   const [selected, setSelected] = useState<number | null>(null)
   const [naming, setNaming] = useState<LatLon | null>(null)
+  const qc = useQueryClient()
+  const remove = useMutation({
+    mutationFn: (id: number) => apiSend('DELETE', `/api/trips/${id}`),
+    onSuccess: () => {
+      setSelected(null)
+      void qc.invalidateQueries({ queryKey: ['trips'] })
+      void qc.invalidateQueries({ queryKey: ['consumption'] })
+    },
+  })
   if (list.isError) return <Alert severity="error">{t('trips.loadError')}</Alert>
   const rows = (list.data ?? []).slice(0, PAGE_SIZE)
   const hasNext = (list.data?.length ?? 0) > PAGE_SIZE
@@ -240,6 +249,16 @@ export default function Viagens() {
               <Typography variant="caption" component="div" sx={{ mt: 1, color: 'text.secondary' }}>
                 {t('trips.nameHint')}
               </Typography>
+            )}
+            <Box sx={{ mt: 1.5 }}>
+              <ConfirmButton size="small" color="error" question={t('trips.deleteQuestion')} disabled={remove.isPending} onConfirm={() => remove.mutate(trip.id)}>
+                {t('trips.delete')}
+              </ConfirmButton>
+            </Box>
+            {remove.isError && (
+              <Alert severity="error" role="alert" sx={{ mt: 1 }}>
+                {t('trips.deleteError')}
+              </Alert>
             )}
           </Box>
         )}

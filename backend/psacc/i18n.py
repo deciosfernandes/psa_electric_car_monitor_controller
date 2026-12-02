@@ -273,6 +273,7 @@ CATALOGUE: dict[str, dict[str, str]] = {
     # history
     "history.future_date": {"pt": "A data não pode ser no futuro", "en": "The date cannot be in the future"},
     "history.charge_not_found": {"pt": "Carga não encontrada", "en": "Charge not found"},
+    "history.trip_not_found": {"pt": "Viagem não encontrada", "en": "Trip not found"},
     "history.bad_range": {
         "pt": "A data inicial tem de ser anterior à final",
         "en": "The start date must be before the end date",

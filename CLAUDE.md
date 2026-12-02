@@ -143,7 +143,7 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
   default}]`; `/api/setup/state` adds `vins`. With several cars, the engine's Discord messages are prefixed with the
   car name (`CarNotifier`). `/api/status`
   adds `where`, `place_name`, `mileage_km`, `position_age_min` and reports `mqtt_connected` and `psa_connected`
-  (gateway auth OK). `/api/places` (+ `from-car`), `/api/charges` and `/api/trips` (`limit`/`offset`, optional Azores `month=YYYY-MM`),
+  (gateway auth OK). `/api/places` (+ `from-car`), `/api/charges` and `/api/trips` (`limit`/`offset`, optional Azores `month=YYYY-MM`; `DELETE /api/trips/{id}` for wrong trips),
   `/api/consumption?start&end` (Azores days, default last 30; totals, charging/cost, day or month series),
   `/api/battery-health` (daily series; `car.battery_health` in status). `main.py` builds the app
   (`create_app`, lazy `psacc.main:app`), serves the SPA, and enforces CSRF: mutating `/api` requests need the
