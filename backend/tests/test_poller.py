@@ -36,9 +36,13 @@ class RecordingEngine:
         self.threads = []
         self.received = threading.Event()
         self.pending = False
+        self.stop_check = None
 
     def verification_pending(self) -> bool:
         return self.pending
+
+    def trip_stop_check_at(self):
+        return self.stop_check
 
     def on_status(self, snap) -> None:
         self.statuses.append(snap)
@@ -412,3 +416,16 @@ def test_mqtt_pushes_do_not_keep_rest_unplugged_fresh():
         poller._drain_pushed()
         poller.run_once()
     assert gateway.refreshes[-2:] == [True, False]  # 13h00: "unplugged" is 60 min old -> unknown -> wakeup
+
+
+def test_one_wakeup_to_confirm_a_stop_during_a_trip_even_unplugged():
+    """Unplugged and fresh, the car is not woken; with a trip open, one wakeup confirms the stop after 10 min."""
+    clock = Clock(THU_1200)
+    poller, gateway, engine, _ = make(clock)
+    at_clock(gateway, clock, plugged=False, charging=False, charge_status="Disconnected")
+    poller.run_once()  # startup wake
+    engine.stop_check = clock.now + timedelta(minutes=10)
+    for _ in range(4):  # 12h05 .. 12h20
+        clock.advance(minutes=5)
+        poller.run_once()
+    assert gateway.refreshes == [True, False, False, True, False, False, False]

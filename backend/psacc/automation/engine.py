@@ -415,6 +415,10 @@ class Engine:
             return False
         return episode is not None
 
+    def trip_stop_check_at(self) -> datetime | None:
+        """When a fresh read would confirm that the trip in progress has stopped (None: no trip open)."""
+        return self._trips.stop_check_at() if self._trips is not None else None
+
     def verification_pending(self) -> bool:
         """A command is in flight (sent, not yet verified or given up). Read without the lock: advisory only."""
         return self._round is not None

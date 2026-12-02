@@ -164,6 +164,10 @@ class Poller:
         latest = self._latest
         # plugged/charging come from REST only (MQTT pushes advance `at`, not them): judge them on energy_at
         rest_at = latest and (latest.energy_at or latest.at)
+        stop_check = self.engine.trip_stop_check_at()
+        woke_since = self._last_wakeup is not None and stop_check is not None and self._last_wakeup >= stop_check
+        if stop_check is not None and now >= stop_check and not woke_since:
+            return True  # once per moving read: a parked car is not woken and would hide the stop for up to an hour
         if latest is not None and latest.plugged is False and now - rest_at < STALE_AFTER:
             return False  # unplugged: the car cannot charge, nothing to enforce (older than that: unknown)
         if urgent or self.engine.verification_pending():

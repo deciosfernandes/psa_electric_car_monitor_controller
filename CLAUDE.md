@@ -104,9 +104,9 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
   the car once per snapshot (`engine.last_where`/`last_place`).
 - `history/`: `charges.py` (ChargeDetector: sessions, `partial` when already charging on first sight), `cost.py`
   (home split per tariff period; work 0 €; other = place price; unknown = null), `trips.py` (TripDetector from
-  the odometer; MQTT-only updates ignored; kWh from the SoC drop, approximate; saving a place fills unnamed "other" trip
+  the odometer; MQTT-only updates ignored; a trip ends 10 min after the last odometer rise or on a fresh plugged-in read (PSA can freeze the status for hours while charging); departure backed off from the first moving read at the speed of the rest of the trip, never before the last parked read; kWh from the SoC drop, approximate; saving a place fills unnamed "other" trip
   ends inside its radius via `store.label_trips`, never named or "unknown" ends). Fed from `Engine.on_status` with
-  that evaluation's place; failures are logged only; no extra wake-ups. History is kept forever. Usable capacity
+  that evaluation's place; failures are logged only; its only wake-up is the poller's stop check. History is kept forever. Usable capacity
   `AppConfig.battery_capacity_kwh` defaults to 46 kWh. Charge kWh and cost are frozen when the session ends (capacity
   and the "other" place price in force then, stored on the row); reads never recompute, only a price override edit
   does; changing the capacity later does not rewrite history (like trips), except the explicit
@@ -115,7 +115,7 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
 - `poller.py`: background thread, one per car; only the default car's poller saves rotated tokens and raises the
   account-wide health alerts (PSA auth, MQTT). It reads state (REST + MQTT pushes, MQTT handled off the paho thread), feeds the
   engine at planned events, persists rotated tokens, raises health alerts. It wakes the car only when plugged
-  in/unknown and near a planned event (plus one follow-up 3 min after each), while a verification is pending,
+  in/unknown and near a planned event (plus one follow-up 3 min after each), while a verification is pending, once 10 min after the last odometer rise of an open trip (even unplugged),
   right after plug-in, or when the state is older than 60 min (a REST "unplugged" older than 60 min counts as
   unknown); while charging below an enabled battery limit, older than 15 min, and every poll within 8 % of it.
   `notify.py`: Discord webhook messages via a background queue; one entry point `send(kind, msg)` checks the

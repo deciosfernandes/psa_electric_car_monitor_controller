@@ -2,7 +2,7 @@ import pytest
 import dataclasses
 from datetime import UTC, datetime, timedelta
 
-from psacc import store
+from psacc import settings, store
 from psacc.history.trips import TripDetector
 from psacc.places import Place
 from tests.fakes import default_snapshot
@@ -14,8 +14,16 @@ HOME = Place(id=1, name="Casa", kind="home", lat=1.0, lon=1.0)
 WORK = Place(id=2, name="Trabalho", kind="work", lat=2.0, lon=2.0)
 
 
+@pytest.fixture(autouse=True)
+def db(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    store.init_db("sqlite://")
+
+
 def snap(minutes, km, soc=80.0, lat=1.0, lon=1.0, **kw):
     t = T0 + timedelta(minutes=minutes)
+    kw.setdefault("plugged", False)
+    kw.setdefault("charging", False)
     return dataclasses.replace(
         default_snapshot(), at=t, energy_at=t, mileage_km=km, soc=soc, latitude=lat, longitude=lon, **kw
     )
@@ -47,7 +55,8 @@ def test_trip_home_to_work():
     assert (t.from_kind, t.from_name, t.to_kind, t.to_name) == ("home", "Casa", "work", "Trabalho")
     assert (t.from_lat, t.from_lon, t.to_lat, t.to_lon) == (1.0, 1.0, 2.0, 2.0)
     assert t.km == 20
-    assert t.departed_at == T0 and t.arrived_at == T0 + timedelta(minutes=45)
+    # 10 km already driven at the first moving read (30 min); the rest went at 10 km / 15 min -> left at 15 min
+    assert t.departed_at == T0 + timedelta(minutes=15) and t.arrived_at == T0 + timedelta(minutes=45)
     assert (t.soc_start, t.soc_end) == (80.0, 70.0)
     assert t.kwh == pytest.approx(4.6) and t.kwh_100km == pytest.approx(23.0)
     assert d.feed(snap(70, 1020, soc=70), "work", WORK) is None  # parked again
@@ -146,3 +155,56 @@ def test_soc_end_is_at_arrival_not_after_plugging_in():
         ],
     )[0]
     assert t.soc_end == 70 and t.kwh == pytest.approx(4.6)
+
+
+def test_departure_estimated_from_first_moving_read_not_last_parked_one():
+    """Unplugged, the car is read hourly: the last parked read can be an hour before the real departure."""
+    d = TripDetector(46)
+    trips = run(
+        d,
+        [
+            (snap(0, 1000), "home", HOME),  # last parked read
+            (snap(63, 1003), "other", None),  # 3 km in
+            (snap(83, 1023), "work", WORK),  # 20 km in 20 min -> 3 km took 3 min
+            (snap(95, 1023), "work", WORK),
+        ],
+    )
+    assert trips[0].departed_at == T0 + timedelta(minutes=60)
+
+
+def test_departure_never_before_last_parked_read():
+    d = TripDetector(46)
+    trips = run(d, [(snap(0, 1000), "home", HOME), (snap(10, 1020), "other", None),
+                    (snap(11, 1021), "work", WORK), (snap(30, 1021), "work", WORK)])
+    assert trips[0].departed_at == T0
+
+
+def test_plugged_in_ends_trip_even_without_a_second_still_read():
+    """PSA froze the status for hours while the car charged at work: plugging in alone proves the car stopped."""
+    d = TripDetector(46)
+    out = run(
+        d,
+        [
+            (snap(0, 1000, soc=45), "home", HOME),
+            (snap(40, 1015, soc=40), "other", None),
+            (snap(60, 1022, soc=37), "work", WORK),
+            (snap(61, 1022, soc=37, plugged=True, charging=True), "work", WORK),  # 1 min later
+            (snap(300, 1022, soc=89, plugged=True), "work", WORK),
+            (snap(310, 1030, soc=87), "other", None),
+            (snap(320, 1045, soc=84), "home", HOME),
+            (snap(321, 1045, soc=84, plugged=True), "home", HOME),
+        ],
+    )
+    assert [(t.from_kind, t.to_kind, t.km) for t in out] == [("home", "work", 22), ("work", "home", 23)]
+    assert out[0].soc_end == 37 and out[1].soc_start == 89
+
+
+def test_stop_check_due_after_the_last_moving_read():
+    d = TripDetector(46)
+    assert d.stop_check_at() is None
+    d.feed(snap(0, 1000), "home", HOME)
+    assert d.stop_check_at() is None  # parked
+    d.feed(snap(5, 1004), "other", None)
+    assert d.stop_check_at() == T0 + timedelta(minutes=15)
+    d.feed(snap(20, 1004), "other", None)
+    assert d.stop_check_at() is None  # stop confirmed, trip ended
